@@ -6,8 +6,9 @@
  * signatures: the agent's key and the wallet's key in OutLayer's enclave. The
  * owner installs it with the pair of public keys. The agent's key comes from
  * one signature of the owner's own key (the owner's wallet repeats it on
- * request, so the key needs no backup), and is handed to the agent sealed to a
- * one-time key the agent made.
+ * request, so the key needs no backup); the signature, with the key that made
+ * it, is handed to the agent sealed to a one-time key the agent made, and the
+ * agent derives its key from it.
  *
  * Every byte format here is held to the Rust implementation's vectors
  * (`custody-core`), in `test/wallet-contract.test.mjs`.
@@ -109,6 +110,40 @@ export async function agentKeySeed(signature: Uint8Array, owner: string, walletI
   return new Uint8Array(await subtle().sign('HMAC', key, data as BufferSource));
 }
 
+// ── NEP-413: what the owner's wallet signs ──────────────────────────────────
+//
+// The page checks the wallet's signature itself before it hands anything to
+// the agent: a wallet that signs something else than standard NEP-413 fails
+// here, on the owner's screen, and not later at the agent, which checks the
+// same bytes. Byte for byte the coordinator's `verify_nep413_signature`; the
+// tests hold both to one vector.
+
+/** The NEP-413 tag: 2^31 + 413. */
+export const NEP413_TAG = 2 ** 31 + 413;
+
+/**
+ * The 32-byte hash a wallet signs for a NEP-413 message: SHA-256 of the tag
+ * (u32, little-endian) and the Borsh payload `{ message, nonce: [u8; 32],
+ * recipient, callbackUrl: None }`.
+ */
+export function nep413Hash(message: string, recipient: string, nonce: Uint8Array): Uint8Array {
+  if (nonce.length !== 32) throw new Error('a NEP-413 nonce is 32 bytes');
+  return sha256(concat(u32le(NEP413_TAG), borshString(message), nonce, borshString(recipient), Uint8Array.of(0)));
+}
+
+/** Whether `signature` (64 bytes) is the Ed25519 key `publicKey`'s (32 bytes) NEP-413 signature of the message. */
+export async function verifyNep413(
+  publicKey: Uint8Array,
+  signature: Uint8Array,
+  message: string,
+  recipient: string,
+  nonce: Uint8Array,
+): Promise<boolean> {
+  if (publicKey.length !== 32 || signature.length !== 64) return false;
+  const key = await subtle().importKey('raw', publicKey as BufferSource, 'Ed25519', false, ['verify']);
+  return subtle().verify('Ed25519', key, signature as BufferSource, nep413Hash(message, recipient, nonce) as BufferSource);
+}
+
 /** PKCS#8 wrapping of a 32-byte Ed25519 seed. */
 const PKCS8_ED25519 = Uint8Array.from([
   0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
@@ -133,10 +168,117 @@ export function pairText(agentPublicKey: Uint8Array, teePublicKeyHex: string): s
   return toHex(agentPublicKey) + toHex(tee);
 }
 
-// ── Sealing the agent's key to the agent ─────────────────────────────────────
+// ── The enclave's key, held to the keystore's statement ─────────────────────
+//
+// The coordinator carries the TEE's key of the pair from the keystore to this
+// page. A coordinator that put a key of its own there would hold both halves
+// of every wallet contract set up meanwhile. So the keystore states the key in
+// a text signed with its registration key — the key the OutLayer keystore DAO
+// approved — and the page uses the key only once that signature verifies and
+// the DAO's `is_keystore_approved` answers `true` for the key. The page builds
+// the text itself, from its own DAO, the owner and the wallet.
 
-const SEALED_FORMAT = 0x02;
+/** The first line of {@link teeKeyStatement}. */
+export const TEE_KEY_STATEMENT_TAG = 'OUTLAYER_WALLET_CONTRACT_TEE_KEY/V1';
+
+/**
+ * What the keystore signs about the TEE's key `teePublicKeyHex` of the wallet
+ * `walletId` in the owner scope `scope`, as a keystore of the DAO `dao`: one
+ * field per line, joined by `\n`, with no newline at the end.
+ */
+export function teeKeyStatement(dao: string, scope: string, walletId: string, teePublicKeyHex: string): string {
+  return [TEE_KEY_STATEMENT_TAG, `dao:${dao}`, `scope:${scope}`, `wallet:${walletId}`, `tee:${teePublicKeyHex}`].join('\n');
+}
+
+/** What the setup carries about the TEE's key. */
+export interface TeeKeyAnswer {
+  tee_public_key: string;
+  /** `owner:<account>:<generation>`. */
+  scope: string;
+  /** The keystore's registration key, `ed25519:<base58>`. */
+  keystore_public_key: string;
+  /** Its Ed25519 signature over {@link teeKeyStatement}, in hex. */
+  tee_key_signature: string;
+}
+
+/**
+ * The TEE's key of `answer`, in hex, once an approved keystore of `daoId`
+ * stated it for `owner`'s wallet `walletId`; throws with the reason otherwise.
+ * The DAO is read through `rpcUrl` at the final block.
+ */
+export async function verifyTeeKey(rpcUrl: string, daoId: string, owner: string, walletId: string, answer: TeeKeyAnswer): Promise<string> {
+  const { tee_public_key: tee, scope, keystore_public_key: keystore, tee_key_signature: signature } = answer;
+  const refused = (why: string) =>
+    new Error(`Do not go on: the enclave's key of this setup is not one OutLayer's keystore stated (${why}). Nothing was sent.`);
+  if (typeof tee !== 'string' || !/^[0-9a-f]{64}$/.test(tee)) throw refused('it is not a 32-byte key');
+  const prefix = `owner:${owner}:`;
+  if (typeof scope !== 'string' || !scope.startsWith(prefix) || !/^[1-9][0-9]*$/.test(scope.slice(prefix.length))) {
+    throw refused(`it is stated for ${JSON.stringify(scope ?? null)}, not for ${owner}`);
+  }
+  let key: Uint8Array;
+  try {
+    if (typeof keystore !== 'string' || !keystore.startsWith('ed25519:')) throw new Error();
+    key = fromBase58(keystore.slice('ed25519:'.length));
+  } catch {
+    throw refused("the keystore's key is not an ed25519 key");
+  }
+  if (key.length !== 32) throw refused("the keystore's key is not an ed25519 key");
+  if (typeof signature !== 'string' || !/^[0-9a-f]{128}$/.test(signature)) throw refused('the statement carries no signature');
+  const verifier = await subtle().importKey('raw', key as BufferSource, 'Ed25519', false, ['verify']);
+  const statement = utf8.encode(teeKeyStatement(daoId, scope, walletId, tee));
+  if (!(await subtle().verify('Ed25519', verifier, fromHex(signature, 64) as BufferSource, statement as BufferSource))) {
+    throw refused(`the keystore's signature does not state it for this wallet under ${daoId}`);
+  }
+  let approved: unknown;
+  try {
+    approved = await viewFunction(rpcUrl, daoId, 'is_keystore_approved', { public_key: keystore });
+  } catch (e) {
+    throw new Error(`${daoId} could not be read (${e instanceof Error ? e.message : String(e)}). Nothing was sent; try again.`);
+  }
+  if (approved !== true) throw refused(`${keystore} is not a keystore ${daoId} approved`);
+  return tee;
+}
+
+// ── The setup link ───────────────────────────────────────────────────────────
+
+/**
+ * What a setup link's fragment (`setup=<token>&to=<key>`, without `#`) names:
+ * the token, and the agent's one-time X25519 key the owner's signature is sealed to. The key
+ * comes in the link from the agent, never from the API. `refusal` says why a
+ * link cannot be used; a fragment with no `setup` is no link (`token` '').
+ */
+export function setupLink(fragment: string): { token: string; to: string | null; refusal: string | null } {
+  const params = new URLSearchParams(fragment);
+  const token = params.get('setup') ?? '';
+  const to = params.get('to');
+  if (!token) return { token: '', to: null, refusal: null };
+  const cut = 'This link is not a setup link, or it was cut short. Ask the agent for a new link.';
+  if (!/^[0-9a-f]{64}$/.test(token)) return { token, to, refusal: cut };
+  if (to === null) {
+    return {
+      token,
+      to,
+      refusal:
+        "This link is from an older agent setup: it does not name your agent's own key, the only one this page seals to. Ask your agent to update its OutLayer SDK and open a new setup.",
+    };
+  }
+  if (!/^[0-9a-f]{64}$/.test(to)) return { token, to, refusal: cut };
+  return { token, to, refusal: null };
+}
+
+// ── Sealing the owner's signature to the agent ───────────────────────────────
+//
+// The page does not seal the agent's key: anyone who knows the agent's
+// one-time public key (the API does) can seal a key of their own to it, and
+// the agent could not tell. It seals the owner's signature and the key that
+// made it; the agent verifies the signature, checks the key is the owner's,
+// and derives its key itself.
+
+/** The first byte of a sealed owner's signature; anything else is refused. */
+const SEALED_FORMAT = 0x03;
 const SEAL_KDF_INFO = utf8.encode('outlayer:encryption-keys:v1:seal:kdf');
+/** format, one-time key, the signature and its key, the tag. */
+const SEALED_LENGTH = 1 + 32 + 64 + 32 + 16;
 
 /** What a sealed agent key is bound to: it opens for this wallet only. */
 export function agentKeyAad(walletId: string): Uint8Array {
@@ -168,10 +310,19 @@ async function sealKey(
 }
 
 /**
- * Seal the agent's key to the agent's one-time X25519 public key. The format
- * is the SDK's (`sealTo`): a fresh key pair per message, so the nonce is zero.
+ * Seal the owner's signature (64 bytes) and the Ed25519 public key that made
+ * it (32 bytes) to the agent's one-time X25519 public key. The format is the
+ * SDK's (`sealWith`, first byte 0x03): a fresh key pair per message, so the
+ * nonce is zero.
  */
-export async function sealAgentKey(recipientPublicKeyHex: string, seed: Uint8Array, walletId: string): Promise<Uint8Array> {
+export async function sealAgentKey(
+  recipientPublicKeyHex: string,
+  signature: Uint8Array,
+  signerPublicKey: Uint8Array,
+  walletId: string,
+): Promise<Uint8Array> {
+  if (signature.length !== 64) throw new Error('an Ed25519 signature is 64 bytes');
+  if (signerPublicKey.length !== 32) throw new Error('an Ed25519 public key is 32 bytes');
   const recipient = fromHex(recipientPublicKeyHex, 32);
   const ephemeral = (await subtle().generateKey({ name: 'X25519' }, false, ['deriveBits'])) as CryptoKeyPair;
   const ephemeralPublic = new Uint8Array(await subtle().exportKey('raw', ephemeral.publicKey));
@@ -179,24 +330,32 @@ export async function sealAgentKey(recipientPublicKeyHex: string, seed: Uint8Arr
   const sealed = await subtle().encrypt(
     { name: 'AES-GCM', iv: new Uint8Array(12), additionalData: agentKeyAad(walletId) as BufferSource },
     key,
-    seed as BufferSource,
+    concat(signature, signerPublicKey) as BufferSource,
   );
   return concat(Uint8Array.of(SEALED_FORMAT), ephemeralPublic, new Uint8Array(sealed));
 }
 
-/** Open what {@link sealAgentKey} sealed, with the recipient's key pair. */
-export async function openAgentKey(recipient: CryptoKeyPair, sealed: Uint8Array, walletId: string): Promise<Uint8Array> {
-  if (sealed[0] !== SEALED_FORMAT || sealed.length < 1 + 32 + 16) throw new Error('not a sealed key');
+/**
+ * Open what {@link sealAgentKey} sealed, with the recipient's key pair: the
+ * signature and its public key. A seal of anything else is refused.
+ */
+export async function openAgentKey(
+  recipient: CryptoKeyPair,
+  sealed: Uint8Array,
+  walletId: string,
+): Promise<{ signature: Uint8Array; publicKey: Uint8Array }> {
+  if (sealed[0] !== SEALED_FORMAT || sealed.length !== SEALED_LENGTH) throw new Error("not a sealed owner's signature");
   const ephemeralPublic = sealed.slice(1, 33);
   const recipientPublic = new Uint8Array(await subtle().exportKey('raw', recipient.publicKey));
   const key = await sealKey(recipient.privateKey, ephemeralPublic, ephemeralPublic, recipientPublic, 'decrypt');
-  return new Uint8Array(
+  const opened = new Uint8Array(
     await subtle().decrypt(
       { name: 'AES-GCM', iv: new Uint8Array(12), additionalData: agentKeyAad(walletId) as BufferSource },
       key,
       sealed.slice(33) as BufferSource,
     ),
   );
+  return { signature: opened.slice(0, 64), publicKey: opened.slice(64) };
 }
 
 // ── Installing the wallet contract ───────────────────────────────────────────
@@ -416,7 +575,19 @@ export async function sendAsAccount(rpcUrl: string, accountId: string, key: KeyP
   return outcome.transaction.hash;
 }
 
-/** What `w_public_key` of the account answers; `null` when it runs no wallet contract. */
+/** The JSON a view function answers, read at the final block. A failure to ask is thrown. */
+async function viewFunction(rpcUrl: string, accountId: string, method: string, args: unknown): Promise<unknown> {
+  const view = await rpc<{ result?: number[] }>(rpcUrl, 'query', {
+    request_type: 'call_function',
+    finality: 'final',
+    account_id: accountId,
+    method_name: method,
+    args_base64: toBase64(utf8.encode(JSON.stringify(args))),
+  });
+  if (!Array.isArray(view.result)) throw new Error(`${accountId} answered ${method} with no result`);
+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(view.result)));
+}
+
 /**
  * The pair `accountId`'s wallet contract answers, or `null` when the account
  * has no such contract (or does not exist). A failure to ask is thrown, so it is
@@ -585,12 +756,16 @@ export function otherKeyRefusal(
 }
 
 /**
- * Whether a setup can name `account` for `owner`'s wallet: the owner's own
- * account, a sub-account of it, or a `0s` address (which the coordinator holds
- * to the wallet's pair and an approved build). An account the agent named
- * itself (`PUT /wallet/v1/contract`) is none of these, and its key is handed
- * over by no setup.
+ * Whether a setup can name `account` for `owner`'s wallet of the pair `pair`
+ * (the agent's key and the enclave's verified key, as `pairText` makes it):
+ * the owner's own account, a sub-account of it, or the `0s` address of that
+ * pair on the published build, computed here. Nothing the API says about an
+ * account counts: any other `0s` address is another contract, whatever its
+ * `w_public_key` answers. An account the agent named itself
+ * (`PUT /wallet/v1/contract`) is none of these, and its key is handed over by
+ * no setup.
  */
-export function setupCanName(account: string, owner: string): boolean {
-  return account === owner || account.endsWith(`.${owner}`) || /^0s[0-9a-f]{40}$/.test(account);
+export function setupCanName(account: string, owner: string, pair: string): boolean {
+  if (/^0s[0-9a-f]{40}$/.test(account)) return account === deterministicAccount(pair);
+  return account === owner || account.endsWith(`.${owner}`);
 }

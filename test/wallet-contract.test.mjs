@@ -25,7 +25,13 @@ import {
   isSubAccountName,
   otherKeyRefusal,
   setupCanName,
+  setupLink,
+  teeKeyStatement,
+  verifyTeeKey,
   openAgentKey,
+  NEP413_TAG,
+  nep413Hash,
+  verifyNep413,
   pairText,
   publicKeyOfSeed,
   sealAgentKey,
@@ -35,6 +41,9 @@ import {
 
 // The Rust implementation's own vector (`custody-core/vectors/keys.json`), byte for byte.
 const keys = JSON.parse(readFileSync(new URL('./fixtures/custody-keys.json', import.meta.url), 'utf8'));
+// node:crypto's NEP-413 signature of the agent key's message; the coordinator's
+// `verify_nep413_signature` accepts it, and the SDK holds its check to the same file.
+const NEP413 = JSON.parse(readFileSync(new URL('./fixtures/custody-nep413-agent-key.json', import.meta.url), 'utf8'));
 
 test("the request for the agent's key is the one the enclave's crate derives from", () => {
   assert.equal(agentKeyMessage(keys.owner, keys.wallet_id), keys.agent.nep413_message);
@@ -57,20 +66,52 @@ test('the pair is agent then TEE, and two equal keys are not a pair', () => {
   assert.throws(() => pairText(agent, keys.tee.public_key.toUpperCase()));
 });
 
-test("the agent's key is sealed to the agent and to this wallet alone", async () => {
+test("the owner's signature and its key are sealed to the agent and to this wallet alone", async () => {
   const recipient = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
   const recipientHex = toHex(new Uint8Array(await crypto.subtle.exportKey('raw', recipient.publicKey)));
-  const seed = fromHex(keys.agent.seed, 32);
+  const signature = fromHex(NEP413.signature_hex, 64);
+  const signer = fromHex(NEP413.owner_public_key_hex, 32);
 
-  const sealed = await sealAgentKey(recipientHex, seed, keys.wallet_id);
-  assert.equal(sealed.length, 1 + 32 + 32 + 16);
-  assert.deepEqual(await openAgentKey(recipient, sealed, keys.wallet_id), seed);
+  const sealed = await sealAgentKey(recipientHex, signature, signer, keys.wallet_id);
+  assert.equal(sealed.length, 1 + 32 + 96 + 16);
+  assert.equal(sealed[0], 0x03);
+  assert.deepEqual(await openAgentKey(recipient, sealed, keys.wallet_id), { signature, publicKey: signer });
 
   await assert.rejects(openAgentKey(recipient, sealed, 'another-wallet'));
   const other = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
   await assert.rejects(openAgentKey(other, sealed, keys.wallet_id));
   // sealed again, it is other bytes: a fresh key pair each time
-  assert.notDeepEqual(await sealAgentKey(recipientHex, seed, keys.wallet_id), sealed);
+  assert.notDeepEqual(await sealAgentKey(recipientHex, signature, signer, keys.wallet_id), sealed);
+  // the earlier format, a seed under the byte 0x02, is refused unopened
+  const old = Uint8Array.from([0x02, ...sealed.slice(1, 1 + 32 + 32 + 16)]);
+  await assert.rejects(openAgentKey(recipient, old, keys.wallet_id), /not a sealed owner's signature/);
+  await assert.rejects(openAgentKey(recipient, Uint8Array.from([0x02, ...sealed.slice(1)]), keys.wallet_id), /not a sealed/);
+  await assert.rejects(sealAgentKey(recipientHex, signature.slice(0, 32), signer, keys.wallet_id));
+});
+
+test("the page's NEP-413 check is the coordinator's, on the vector both hold", async () => {
+  const nonce = fromHex(NEP413.nonce_hex, 32);
+  assert.equal(NEP413_TAG, 2147484061);
+  assert.equal(agentKeyMessage(NEP413.owner, NEP413.wallet_id), NEP413.message);
+  assert.equal(AGENT_KEY_RECIPIENT, NEP413.recipient);
+  assert.equal(toHex(AGENT_KEY_NONCE), NEP413.nonce_hex);
+  assert.equal(toHex(nep413Hash(NEP413.message, NEP413.recipient, nonce)), NEP413.signed_hash_hex);
+  assert.equal(toHex(fromBase58(NEP413.owner_public_key.slice('ed25519:'.length))), NEP413.owner_public_key_hex);
+  const key = fromHex(NEP413.owner_public_key_hex, 32);
+  const signature = fromBase64(NEP413.signature_base64);
+  assert.equal(await verifyNep413(key, signature, NEP413.message, NEP413.recipient, nonce), true);
+  // another owner's message, another recipient, another key, a changed signature: no
+  const other = agentKeyMessage('bob.near', NEP413.wallet_id);
+  assert.equal(await verifyNep413(key, signature, other, NEP413.recipient, nonce), false);
+  assert.equal(await verifyNep413(key, signature, NEP413.message, 'outlayer.near', nonce), false);
+  assert.equal(await verifyNep413(fromHex(keys.tee.public_key, 32), signature, NEP413.message, NEP413.recipient, nonce), false);
+  const flipped = signature.slice();
+  flipped[63] ^= 1;
+  assert.equal(await verifyNep413(key, flipped, NEP413.message, NEP413.recipient, nonce), false);
+  // the agent's key the vector names follows from the signature
+  const seed = await agentKeySeed(signature, NEP413.owner, NEP413.wallet_id);
+  assert.equal(toHex(seed), NEP413.agent_seed);
+  assert.equal(toHex(await publicKeyOfSeed(seed)), NEP413.agent_public_key);
 });
 
 test('base58 reads a code hash as its 32 bytes', () => {
@@ -176,10 +217,126 @@ test("a signature of another key is stopped before anything is sent, and the con
 });
 
 test('a setup hands over for the accounts a setup can name, and no other', () => {
-  for (const ok of ['alice.testnet', 'agent.alice.testnet', 'a.b.alice.testnet', '0s90462efa84e2dbabb27993c5968fa87eb20eb57f']) {
-    assert.ok(setupCanName(ok, 'alice.testnet'), ok);
+  const [mine, other] = deterministic.cases;
+  assert.equal(deterministicAccount(mine.pair), mine.account_id, 'the published build is the default');
+  for (const ok of ['alice.testnet', 'agent.alice.testnet', 'a.b.alice.testnet', mine.account_id]) {
+    assert.ok(setupCanName(ok, 'alice.testnet', mine.pair), ok);
   }
-  for (const no of ['bob.testnet', 'xalice.testnet', 'alice.testnet.evil', '0sam.near', 'agent-cli.coin-toss.testnet']) {
-    assert.ok(!setupCanName(no, 'alice.testnet'), no);
+  // A 0s address is taken only as the address of this pair: one of another
+  // pair is another contract, whatever its `w_public_key` answers.
+  for (const no of [
+    'bob.testnet',
+    'xalice.testnet',
+    'alice.testnet.evil',
+    '0sam.near',
+    'agent-cli.coin-toss.testnet',
+    other.account_id,
+    '0s90462efa84e2dbabb27993c5968fa87eb20eb57f',
+    mine.account_id.toUpperCase(),
+  ]) {
+    assert.ok(!setupCanName(no, 'alice.testnet', mine.pair), no);
+  }
+  assert.ok(!setupCanName(mine.account_id, 'alice.testnet', other.pair), 'the address of another pair');
+});
+
+// The keystore's own vector (`keystore-worker/src/fixtures/tee_key_statement_vector.json`), byte for byte.
+const statement = JSON.parse(readFileSync(new URL('./fixtures/custody-tee-key-statement.json', import.meta.url), 'utf8'));
+const stated = {
+  tee_public_key: statement.tee,
+  scope: statement.scope,
+  keystore_public_key: statement.public_key,
+  tee_key_signature: statement.signature,
+};
+
+/** The NEAR RPC as `fetch`: `is_keystore_approved` answers `approved`; the views asked are recorded. */
+function rpcAnswering(approved) {
+  const asked = [];
+  const fetch = async (url, init) => {
+    assert.equal(url, 'https://rpc.test');
+    const { params } = JSON.parse(init.body);
+    asked.push({ ...params, args: JSON.parse(atob(params.args_base64)) });
+    const result = Array.from(new TextEncoder().encode(JSON.stringify(approved)));
+    return new Response(JSON.stringify({ jsonrpc: '2.0', id: 'x', result: { result, logs: [] } }));
+  };
+  return { asked, fetch };
+}
+
+async function withFetch(fetch, run) {
+  const before = globalThis.fetch;
+  globalThis.fetch = fetch;
+  try {
+    return await run();
+  } finally {
+    globalThis.fetch = before;
+  }
+}
+
+const verify = (answer, { owner = 'alice.testnet', wallet = statement.wallet, dao = statement.dao } = {}) =>
+  verifyTeeKey('https://rpc.test', dao, owner, wallet, answer);
+
+test("the keystore's statement of the enclave's key is the keystore's text", () => {
+  assert.equal(teeKeyStatement(statement.dao, statement.scope, statement.wallet, statement.tee), statement.statement);
+});
+
+test("the enclave's key is used once the keystore's signature holds and the DAO approves the keystore", async () => {
+  const { asked, fetch } = rpcAnswering(true);
+  assert.equal(await withFetch(fetch, () => verify(stated)), statement.tee);
+  assert.deepEqual(asked, [
+    {
+      request_type: 'call_function',
+      finality: 'final',
+      account_id: statement.dao,
+      method_name: 'is_keystore_approved',
+      args_base64: asked[0].args_base64,
+      args: { public_key: statement.public_key },
+    },
+  ]);
+});
+
+test("the enclave's key is refused when the statement is not of this DAO, owner, wallet and key", async () => {
+  const refusals = [
+    ['another enclave key', { ...stated, tee_public_key: 'ab'.repeat(32) }, {}],
+    ['another generation', { ...stated, scope: 'owner:alice.testnet:2' }, {}],
+    ['a generation 0', { ...stated, scope: 'owner:alice.testnet:0' }, {}],
+    ['a generation with a leading zero', { ...stated, scope: 'owner:alice.testnet:01' }, {}],
+    ['a scope of no generation', { ...stated, scope: 'owner:alice.testnet' }, {}],
+    ['another owner', stated, { owner: 'bob.testnet' }],
+    ['another wallet', stated, { wallet: '00000000-0000-0000-0000-000000000000' }],
+    ["the other network's DAO", stated, { dao: 'dao.outlayer.near' }],
+    ['another keystore key', { ...stated, keystore_public_key: `ed25519:${'1'.repeat(32)}` }, {}],
+    ['a key not in base58', { ...stated, keystore_public_key: 'ed25519:0OIl' }, {}],
+    ['a key of another scheme', { ...stated, keystore_public_key: 'secp256k1:abc' }, {}],
+    ['a signature cut short', { ...stated, tee_key_signature: statement.signature.slice(2) }, {}],
+    ['no statement', { tee_public_key: statement.tee }, {}],
+  ];
+  for (const [name, answer, against] of refusals) {
+    const { asked, fetch } = rpcAnswering(true);
+    await assert.rejects(withFetch(fetch, () => verify(answer, against)), /Do not go on/, name);
+    assert.equal(asked.length, 0, `${name}: the DAO is read only for a signature that holds`);
+  }
+});
+
+test("the enclave's key is refused for a keystore the DAO does not approve, or a DAO that cannot be read", async () => {
+  for (const approved of [false, 'true', null]) {
+    await assert.rejects(withFetch(rpcAnswering(approved).fetch, () => verify(stated)), /is not a keystore dao\.outlayer\.testnet approved/);
+  }
+  const failing = async () => new Response(JSON.stringify({ error: { message: 'UNKNOWN_ACCOUNT' } }));
+  await assert.rejects(withFetch(failing, () => verify(stated)), /could not be read/);
+  const down = async () => {
+    throw new TypeError('fetch failed');
+  };
+  await assert.rejects(withFetch(down, () => verify(stated)), /could not be read/);
+});
+
+test("a setup link names the token and the agent's one-time key, and a link without the key is refused", () => {
+  const token = 'ab'.repeat(32);
+  const to = 'cd'.repeat(32);
+  assert.deepEqual(setupLink(`setup=${token}&to=${to}`), { token, to, refusal: null });
+  assert.deepEqual(setupLink(`to=${to}&setup=${token}`), { token, to, refusal: null });
+  assert.deepEqual(setupLink(''), { token: '', to: null, refusal: null }, 'no link');
+  assert.deepEqual(setupLink(`to=${to}`), { token: '', to: null, refusal: null }, 'no token: no link');
+  assert.match(setupLink(`setup=${token}`).refusal ?? '', /older agent setup/);
+  for (const bad of [`setup=${token.slice(2)}&to=${to}`, `setup=${token}&to=${to.slice(2)}`, `setup=${token}&to=${to.toUpperCase()}`, `setup=${token}&to=`]) {
+    assert.match(setupLink(bad).refusal ?? '', /cut short/, bad);
   }
 });

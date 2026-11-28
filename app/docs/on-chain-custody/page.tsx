@@ -156,7 +156,7 @@ const COMPROMISE: React.ReactNode[][] = [
   ],
   [
     'The API in front of the enclave',
-    'No move of its own and no request in the agent’s name: the enclave verifies the agent’s signature and reads the wallet contract itself. The API supplies the 1Click deposit address, the request’s nonce and the counters of what was spent; the agent checks the request before it signs',
+    'No move of its own and no request in the agent’s name: the enclave verifies the agent’s signature and reads the wallet contract itself. It carries the enclave’s key of a setup, which the page and the SDK use only with the keystore’s signed statement of it, by a keystore the DAO approves; the setup link carries the key the owner’s signature is sealed to, and the agent makes its key from that signature only after checking it. It supplies the 1Click deposit address, which the agent signs for only when 1Click’s own quote of it is the operation, the request’s nonce and the counters of what was spent',
   ],
   [
     'The agent’s machine',
@@ -165,7 +165,7 @@ const COMPROMISE: React.ReactNode[][] = [
   ['A prompt injection into the agent', 'An operation request, which the enclave judges by the policy'],
   [
     'A setup link',
-    'The right to name this wallet’s wallet contract once, within 24 hours, and only as the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. The link ends when the setup is finished. The sealed agent key opens with the agent’s one-time key alone',
+    'The right to name this wallet’s wallet contract once, within 24 hours, and only as the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. The link ends when the setup is finished. The owner’s sealed signature opens with the agent’s one-time key alone',
   ],
   [
     'The owner account’s key',
@@ -275,10 +275,13 @@ export default function OnChainCustodyPage() {
         <SyntaxHighlighter language="typescript" style={vscDarkPlus} customStyle={codeStyle}>
 {`import { openSetup, collectSetup } from '@outlayer/sdk';
 
-const options = { apiKey: process.env.OUTLAYER_API_KEY! }; // the wallet's API key
+const options = {
+  apiKey: process.env.OUTLAYER_API_KEY!, // the wallet's API key
+  owner: 'alice.near', // the wallet's owner account
+};
 
 const setup = await openSetup(options);
-// setup.url       → the link for the owner: https://app.outlayer.ai/wallet/custody#setup=…
+// setup.url       → the link for the owner: https://app.outlayer.ai/wallet/custody#setup=…&to=…
 // setup.expiresAt → the link works for 24 hours
 // setup.key       → a one-time key; keep it in memory until the setup is collected`}
         </SyntaxHighlighter>
@@ -296,13 +299,13 @@ const setup = await openSetup(options);
             offers <C>agent.&lt;owner&gt;</C>), or the owner account itself.
           </li>
           <li>For a sub-account, chooses what happens to the account&rsquo;s own keys (below).</li>
-          <li>Signs one message. The page turns the signature into the agent&rsquo;s key; the signature is not sent anywhere.</li>
+          <li>Signs one message. The agent&rsquo;s key follows from the signature; the page checks it and sends it nowhere but sealed to the agent.</li>
           <li>
             Installs the wallet contract. The owner&rsquo;s wallet signs one plain transaction: the creation of the sub-account, or
             one key added to the owner&rsquo;s own account for this step alone. The page then points the account at the published
             build by its code hash (no code is uploaded), initialises it with the pair of keys and removes its own key.
           </li>
-          <li>Hands the agent its key, sealed to the agent&rsquo;s one-time key. OutLayer carries the sealed key and cannot open it.</li>
+          <li>Hands the agent the signature and the key that made it, sealed to the agent&rsquo;s one-time key. OutLayer carries them sealed and cannot open them.</li>
           <li>
             Stores a policy for the wallet in <Link href="/wallet/manage" className="text-accent-text hover:underline">Wallets</Link>.
             The enclave signs for a wallet contract only under a policy its owner stored.
@@ -354,8 +357,10 @@ if (collected === null) {
 }`}
         </SyntaxHighlighter>
         <p className="text-sm text-muted-foreground mt-1">
-          <C>collectSetup</C> opens the sealed key and refuses one whose public key is not the agent&rsquo;s key in the contract&rsquo;s
-          pair. The key is the agent&rsquo;s own secret. <C>AgentKey.fromSeed(seed)</C> builds the same key from its 32-byte seed.
+          <C>collectSetup</C> opens the owner&rsquo;s sealed signature, verifies it over the message it builds for <C>owner</C> and the
+          wallet, checks through the NEAR RPC that the key that made it is a full-access key of <C>owner</C>, makes the agent&rsquo;s key
+          from it, and takes the account only when the chain shows it holds that key and the enclave&rsquo;s. It takes the enclave&rsquo;s key only with the keystore&rsquo;s signed statement of it for <C>owner</C> and this
+          wallet, from a keystore the keystore DAO approves. The key is the agent&rsquo;s own secret. <C>AgentKey.fromSeed(seed)</C> builds the same key from its 32-byte seed.
         </p>
       </section>
 
@@ -388,7 +393,8 @@ if (state.status === 'pending_approval') {
           <li>
             <strong>The agent signs last, and checks first.</strong> <C>run</C> signs only a request that is the operation that was asked
             for, from this wallet contract: the receiver, the method, the arguments and the amounts. It verifies the enclave&rsquo;s
-            half against <C>teePublicKey</C>, and signs one request under an id. A refused or a waiting operation leaves no
+            half against <C>teePublicKey</C>, and signs one request under an id. For a swap and a withdrawal to another chain it
+            reads 1Click&rsquo;s own quote of the deposit address and signs only when it is the operation. A refused or a waiting operation leaves no
             half of a move anywhere.
           </li>
           <li>

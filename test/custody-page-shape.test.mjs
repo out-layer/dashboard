@@ -100,3 +100,48 @@ test("step 2 opens the wallet before it waits on anything", () => {
   assert.ok(!/\bawait\b/.test(body), 'an await precedes the wallet in createWallet: the click would lose its activation');
 });
 
+
+test("the agent's key is sealed to the link's key alone, and the enclave's key is the keystore's statement", () => {
+  assert.ok(!PAGE.includes('recipient_public_key'), 'the page reads a recipient key from the API');
+  assert.equal(PAGE.match(/sealAgentKey\(/g)?.length, 1, 'the agent key is sealed in one place');
+  assert.ok(/sealAgentKey\(to, /.test(PAGE), "the agent's key is sealed to the link's `to`");
+  assert.ok(PAGE.includes('setupLink('), 'the page reads the link with setupLink');
+  assert.ok(!/pairText\([^)]*tee_public_key/.test(PAGE), "the pair is made from the API's key unchecked");
+  const pairAt = PAGE.indexOf('pairText(');
+  const verifyAt = PAGE.indexOf('await verifyTeeKey(');
+  assert.ok(verifyAt >= 0 && verifyAt < pairAt, "the enclave's key is verified before the pair is made");
+  assert.ok(/pairText\(agentPublicKey, teeKey\)/.test(PAGE), 'the pair takes the verified key');
+  assert.ok(PAGE.includes('getVaultNetworkConfig(network).keystoreDaoId'), "the DAO is the page's own, by network");
+});
+
+test("the page hands over the owner's signature it verified, never a key it derived", () => {
+  assert.ok(/sealAgentKey\(to, ownerSignature\.signature, ownerSignature\.publicKey, /.test(PAGE), 'the signature and its key are sealed');
+  const verifyAt = PAGE.indexOf('await verifyNep413(');
+  const fullAccessAt = PAGE.indexOf('await isFullAccessKey(');
+  const seedAt = PAGE.indexOf('await agentKeySeed(');
+  assert.ok(verifyAt >= 0 && fullAccessAt >= 0 && seedAt >= 0, 'the page verifies the signature, checks its key and derives the key');
+  assert.ok(verifyAt < seedAt && fullAccessAt < seedAt, 'the signature is verified, and its key checked, before the key is derived');
+  assert.ok(/verifyNep413\(signerKey, signature, message, AGENT_KEY_RECIPIENT, AGENT_KEY_NONCE\)/.test(PAGE), 'over the message the page built');
+});
+
+test("the owner and the wallet are the first answer's for the whole flow, and the enclave's key is shown once checked", () => {
+  assert.ok(PAGE.includes('pinned.current ??='), 'the first answer pins the owner and the wallet');
+  const open = PAGE.slice(PAGE.indexOf('const requireOpen = async'), PAGE.indexOf('const deriveKey ='));
+  assert.ok(/read\.owner !== pinned\.current\.owner \|\| read\.wallet_id !== pinned\.current\.walletId/.test(open), 'a later answer naming others stops the flow');
+  assert.ok(open.indexOf('throw new Error') < open.indexOf('setSetup(read)'), 'the other answer is never taken');
+  assert.ok(!PAGE.includes('setup.tee_public_key'), "the API's enclave key is shown before it is checked");
+});
+
+test('the account shown as ready is the one the page computed and read on chain, never one the API names', () => {
+  const sets = PAGE.match(/setFinished\(([^)]*)\)/g);
+  assert.deepEqual(sets, ['setFinished(account)', 'setFinished(account)'], 'the ready screen takes the page\'s own account');
+  const hand = PAGE.slice(PAGE.indexOf('const handOver = async'), PAGE.indexOf('const landed = async'));
+  const ruleAt = hand.indexOf('setupCanName(account, setup.owner, pair)');
+  const chainAt = hand.indexOf('(await viewPair(rpcUrl, account)) !== pair');
+  const openAt = hand.indexOf('await requireOpen(account)');
+  assert.ok(ruleAt >= 0 && chainAt > ruleAt && openAt > chainAt, 'the account is held to the rule and to the chain before anything is read or sent');
+  assert.ok(/body\.account_id !== account\) \{\s*throw new Error/.test(hand), 'an answer naming another account stops the flow');
+  assert.ok(hand.indexOf('body.account_id !== account') < hand.lastIndexOf('setFinished(account)'), 'before anything is shown');
+  assert.ok(/setupCanName\(recorded\.account_id, setup\.owner, derived\)/.test(PAGE), 'the account on record is held to the verified pair');
+  assert.ok(/const fixed = replacing \? null : target;/.test(PAGE), "the API's account on record names no account of the flow");
+});

@@ -5,6 +5,7 @@ import { KeyPair } from '@near-js/crypto';
 import { PageHeader } from '@/components/ui/page-header';
 import { useNearWallet } from '@/contexts/NearWalletContext';
 import { getCoordinatorApiUrl } from '@/lib/api';
+import { getVaultNetworkConfig } from '@/lib/vault';
 import {
   AGENT_ACCOUNT_DEPOSIT_YOCTO,
   AGENT_KEY_NONCE,
@@ -22,6 +23,7 @@ import {
   type CurrentContract,
   isFullAccessKey,
   createDeterministicAccount,
+  fromBase58,
   hasAccessKey,
   PageKeyClosed,
   deterministicAccount,
@@ -35,8 +37,12 @@ import {
   publicKeyOfSeed,
   sealAgentKey,
   sendAsAccount,
+  setupLink,
   toBase64,
+  verifyNep413,
+  verifyTeeKey,
   viewPair,
+  type TeeKeyAnswer,
 } from '@/lib/wallet-contract';
 import {
   AccountOptions,
@@ -72,11 +78,10 @@ import {
  * the setup is asked again, so a link someone else used stops the page.
  */
 
-interface Setup {
+/** The setup as the API answers it. The TEE's key comes with the keystore's statement of it. */
+interface Setup extends TeeKeyAnswer {
   wallet_id: string;
   owner: string;
-  tee_public_key: string;
-  recipient_public_key: string;
   agent_key_request: { message: string; recipient: string; nonce_base64: string };
   /** The wallet contract the wallet has already: a setup of it hands its agent key over again. */
   current_contract: CurrentContract | null;
@@ -86,17 +91,21 @@ interface Setup {
 const near = (yocto: bigint) => (Number(yocto / BigInt(1e21)) / 1000).toString();
 
 
-// The setup token, read from the link's fragment: the page takes it out of the
-// address bar right after and keeps this value. A new link opened in the same
-// tab (only its fragment changes) replaces it, and the steps start again.
-let tokenOfThisLoad: string | null = null;
-const tokenInHash = () => new URLSearchParams(window.location.hash.slice(1)).get('setup');
-const readToken = () => (tokenOfThisLoad ??= tokenInHash() ?? '');
-const subscribeToken = (changed: () => void) => {
+// The setup link, read from the fragment (`setup=<token>&to=<key>`): the page
+// takes it out of the address bar right after and keeps this value. A new link
+// opened in the same tab (only its fragment changes) replaces it, and the steps
+// start again.
+let linkOfThisLoad: string | null = null;
+const linkInHash = () => {
+  const fragment = window.location.hash.slice(1);
+  return setupLink(fragment).token ? fragment : null;
+};
+const readLink = () => (linkOfThisLoad ??= linkInHash() ?? '');
+const subscribeLink = (changed: () => void) => {
   const onHash = () => {
-    const next = tokenInHash();
-    if (next && next !== tokenOfThisLoad) {
-      tokenOfThisLoad = next;
+    const next = linkInHash();
+    if (next && next !== linkOfThisLoad) {
+      linkOfThisLoad = next;
       changed();
     }
   };
@@ -104,15 +113,15 @@ const subscribeToken = (changed: () => void) => {
   return () => window.removeEventListener('hashchange', onHash);
 };
 
-function Inner({ token }: { token: string | null }) {
+function Inner({ token, to, linkError }: { token: string | null; to: string | null; linkError: string | null }) {
   const { accountId, isConnected, connect, signAndSendTransaction, signMessage, network, rpcUrl } = useNearWallet();
   const coordinator = getCoordinatorApiUrl();
 
-  // The token names the setup and lets its holder finish it, from the link's
-  // fragment (`#setup=`): a fragment is sent to no server, so the token reaches
-  // no log, proxy or link preview.
-  const tokenError =
-    token && !/^[0-9a-f]{64}$/.test(token) ? 'This link is not a setup link, or it was cut short. Ask the agent for a new link.' : null;
+  // The token names the setup and lets its holder finish it, and `to` is the
+  // agent's one-time key the owner's signature is sealed to, both from the link's fragment: a
+  // fragment is sent to no server, so neither reaches a log, proxy or link
+  // preview, and the key comes from the agent, not from the API.
+  const tokenError = token ? linkError : null;
   const [setup, setSetup] = useState<Setup | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -120,8 +129,10 @@ function Inner({ token }: { token: string | null }) {
   const [where, setWhere] = useState<Where>('deterministic');
   const [name, setName] = useState('agent');
 
-  // What each step leaves for the next.
-  const [seed, setSeed] = useState<Uint8Array | null>(null);
+  // What each step leaves for the next. The owner's signature and its key are
+  // what the agent gets: it derives its key from them itself.
+  type OwnerSignature = { signature: Uint8Array; publicKey: Uint8Array };
+  const [ownerSignature, setOwnerSignature] = useState<OwnerSignature | null>(null);
   const [pair, setPair] = useState<string | null>(null);
   const [ownerKey, setOwnerKey] = useState<string | null>(null);
   const [pageKey, setPageKey] = useState<KeyPair | null>(null);
@@ -131,12 +142,15 @@ function Inner({ token }: { token: string | null }) {
   // for, found on chain; a signature that makes another agent key, held back
   // until the owner signs again or chooses a new contract; that choice.
   const [target, setTarget] = useState<string | null>(null);
-  const [mismatch, setMismatch] = useState<{ why: string; seed: Uint8Array; pair: string; ownerKey: string } | null>(null);
+  const [mismatch, setMismatch] = useState<{ why: string; signed: OwnerSignature; pair: string; ownerKey: string } | null>(null);
   const [replacing, setReplacing] = useState(false);
-  // The account the setup was finished with, as the coordinator answered.
+  // The account the setup was finished with: the one this page computed and
+  // read on chain, never one an API answer names.
   const [finished, setFinished] = useState<string | null>(null);
   const done = finished !== null;
   const [copied, setCopied] = useState(false);
+  // The owner and the wallet of the first answer: the whole flow is for them.
+  const pinned = useRef<{ owner: string; walletId: string } | null>(null);
 
   // Out of the address bar, the history and any referrer once read.
   useEffect(() => {
@@ -170,6 +184,15 @@ function Inner({ token }: { token: string | null }) {
           );
           return;
         }
+        // The first answer names the owner and the wallet of the whole flow.
+        pinned.current ??= { owner: String(body.owner), walletId: String(body.wallet_id) };
+        if (body.owner !== pinned.current.owner || body.wallet_id !== pinned.current.walletId) {
+          setSetup(null);
+          setError(
+            `Do not go on: the setup now names ${String(body.owner)}'s wallet ${String(body.wallet_id)}, not ${pinned.current.owner}'s wallet ${pinned.current.walletId} it was opened for. Nothing was sent; ask the agent for a new link.`,
+          );
+          return;
+        }
         setSetup(body as Setup);
       } catch (e) {
         if (!cancelled) setError(`Could not reach the ${network} API (${e instanceof Error ? e.message : String(e)}).`);
@@ -183,9 +206,10 @@ function Inner({ token }: { token: string | null }) {
   const owner = setup?.owner ?? '';
   const wrongAccount = !!setup && !!accountId && accountId !== owner;
   // A wallet that has a wallet contract keeps it, unless the owner chose a new
-  // one: the account is the one found on chain for this signature, or on record.
+  // one: the account is the one step 1 found on chain for this signature. The
+  // account on record is the API's word and names nothing by itself.
   const current = replacing ? null : (setup?.current_contract ?? null);
-  const fixed = replacing ? null : (target ?? current?.account_id ?? null);
+  const fixed = replacing ? null : target;
   const accountFor = (choice: Where, forPair: string | null) =>
     fixed
       ? fixed
@@ -238,6 +262,13 @@ function Inner({ token }: { token: string | null }) {
     if (r.ok) {
       const read = (await r.json().catch(() => null)) as Setup | null;
       if (read) {
+        // The link was read for one owner and one wallet, and everything shown
+        // and signed is for them: an answer naming others stops the flow.
+        if (!pinned.current || read.owner !== pinned.current.owner || read.wallet_id !== pinned.current.walletId) {
+          throw new Error(
+            `Do not go on: the setup now names ${read.owner}'s wallet ${read.wallet_id}, not ${pinned.current?.owner ?? '?'}'s wallet ${pinned.current?.walletId ?? '?'} it was opened for. Nothing was sent; ask the agent for a new link.`,
+          );
+        }
         fresh.current = read;
         setSetup(read);
       }
@@ -275,9 +306,23 @@ function Inner({ token }: { token: string | null }) {
           `The message was signed with ${signed.publicKey}, which is not a full-access key of ${setup.owner}. Sign with your account's own key: you need the same key to make the agent's key again.`,
         );
       }
-      const agentSeed = await agentKeySeed(fromBase64(signed.signature), setup.owner, setup.wallet_id);
+      // The page checks the signature itself, over the message it built: the
+      // agent checks the same bytes, so a wallet that signs another format is
+      // stopped here, before anything is sent.
+      const signature = fromBase64(signed.signature);
+      const signerKey = signed.publicKey.startsWith('ed25519:') ? fromBase58(signed.publicKey.slice('ed25519:'.length)) : null;
+      if (!signerKey || !(await verifyNep413(signerKey, signature, message, AGENT_KEY_RECIPIENT, AGENT_KEY_NONCE))) {
+        throw new Error(
+          "Your wallet's signature is not a standard NEP-413 signature of this message, so your agent could not make its key from it. Nothing was sent. Sign with another wallet that holds a full-access key of your account.",
+        );
+      }
+      const ownerSigned = { signature, publicKey: signerKey };
+      const agentSeed = await agentKeySeed(signature, setup.owner, setup.wallet_id);
       const agentPublicKey = await publicKeyOfSeed(agentSeed);
-      const derived = pairText(agentPublicKey, setup.tee_public_key);
+      // The enclave's key only as an approved keystore of this network's DAO
+      // stated it for this owner and wallet: the API carries it and could swap it.
+      const teeKey = await verifyTeeKey(rpcUrl, getVaultNetworkConfig(network).keystoreDaoId, setup.owner, setup.wallet_id, setup);
+      const derived = pairText(agentPublicKey, teeKey);
       // Here, with no wallet to follow: step 2 opens the wallet first thing.
       await requireOpen();
       // Everything is read before anything is kept: a step that fails here
@@ -286,7 +331,7 @@ function Inner({ token }: { token: string | null }) {
       let handTo: string | null = null;
       let refusal: string | null = null;
       if (recorded && recorded.agent_public_key === toHex(agentPublicKey)) {
-        if (!setupCanName(recorded.account_id, setup.owner)) {
+        if (!setupCanName(recorded.account_id, setup.owner, derived)) {
           throw new Error(
             `${recorded.account_id} was named by your agent itself, not set up on this page, so this page cannot give its key again. Nothing was sent.`,
           );
@@ -311,11 +356,11 @@ function Inner({ token }: { token: string | null }) {
         handTo = accountFor(where, derived);
       }
       if (refusal) {
-        setMismatch({ why: refusal, seed: agentSeed, pair: derived, ownerKey: signed.publicKey });
+        setMismatch({ why: refusal, signed: ownerSigned, pair: derived, ownerKey: signed.publicKey });
         return;
       }
       setMismatch(null);
-      setSeed(agentSeed);
+      setOwnerSignature(ownerSigned);
       setPair(derived);
       setOwnerKey(signed.publicKey);
       if (handTo) {
@@ -329,7 +374,7 @@ function Inner({ token }: { token: string | null }) {
   const restart = () => {
     setReplacing(false);
     setMismatch(null);
-    setSeed(null);
+    setOwnerSignature(null);
     setPair(null);
     setOwnerKey(null);
     setTarget(null);
@@ -342,7 +387,7 @@ function Inner({ token }: { token: string | null }) {
   const replaceContract = () => {
     if (!mismatch) return;
     setReplacing(true);
-    setSeed(mismatch.seed);
+    setOwnerSignature(mismatch.signed);
     setPair(mismatch.pair);
     setOwnerKey(mismatch.ownerKey);
     setMismatch(null);
@@ -375,15 +420,25 @@ function Inner({ token }: { token: string | null }) {
     setInstalled(true);
   };
 
-  // The agent's key, sealed to the one-time key the agent made, left with the
-  // account's name. Opens no wallet.
+  // The owner's signature and its key, sealed to the one-time key the agent
+  // made (the link's `to`), left with the account's name. Opens no wallet.
+  // The account is the page's own: one a setup of this owner can name for the
+  // verified pair, answering with that pair on chain. It is what is shown as
+  // ready, whatever the API answers.
   const handOver = async (account: string) => {
-    if (!setup || !seed) return;
+    if (!setup || !ownerSignature || !pair) return;
+    if (!to) throw new Error("This link names no key to seal your agent's key to. Nothing was sent.");
+    if (!setupCanName(account, setup.owner, pair)) {
+      throw new Error(`Do not go on: ${account} is not an account of ${setup.owner} or the address of this wallet's pair of keys. Nothing was sent.`);
+    }
+    if ((await viewPair(rpcUrl, account)) !== pair) {
+      throw new Error(`Do not go on: ${account} does not answer with this wallet's pair of keys on chain. Nothing was sent.`);
+    }
     if ((await requireOpen(account)) === 'finished-here') {
       setFinished(account);
       return;
     }
-    const sealed = await sealAgentKey(setup.recipient_public_key, seed, setup.wallet_id);
+    const sealed = await sealAgentKey(to, ownerSignature.signature, ownerSignature.publicKey, setup.wallet_id);
     posted.current = true;
     const r = await fetch(`${coordinator}/wallet/v1/contract/setup/owner`, {
       method: 'POST',
@@ -395,7 +450,14 @@ function Inner({ token }: { token: string | null }) {
       throw new Error(`${account} was named by your agent itself, not set up on this page, so this page cannot give its key again. Nothing was sent.`);
     }
     if (!r.ok) throw new Error(body?.message || body?.error || `The setup was not finished (HTTP ${r.status}).`);
-    setFinished(String(body.account_id ?? account));
+    // The API's answer names nothing: another account in it is refused, and
+    // no address is shown to fund.
+    if (body?.account_id !== undefined && body.account_id !== account) {
+      throw new Error(
+        `Do not go on: the API answered with the account ${String(body.account_id)}, not ${account} this page set up. Send nothing to the account it named, and ask the agent for a new link.`,
+      );
+    }
+    setFinished(account);
   };
 
   // Whether the owner's transaction is on chain, read from the chain and not
@@ -624,11 +686,12 @@ function Inner({ token }: { token: string | null }) {
             rows={[
               ['Owner', setup.owner],
               ["Agent's OutLayer wallet", setup.wallet_id],
-              ["Enclave's key for it", setup.tee_public_key],
               ['Network', network],
               ['Wallet contract', WALLET_CONTRACT_CODE_HASH],
+              // the enclave's key only once the keystore's statement of it was checked (step 1)
               ...(pair
                 ? ([
+                    ["Enclave's key for it", pair.slice(64)],
                     ['Its pair of keys', pair],
                     ['Its account', agentAccount],
                   ] as Array<[string, string]>)
@@ -651,8 +714,9 @@ function Inner({ token }: { token: string | null }) {
 }
 
 function Gate() {
-  const token = useSyncExternalStore(subscribeToken, readToken, () => null);
-  return <Inner key={token ?? ''} token={token} />;
+  const link = useSyncExternalStore(subscribeLink, readLink, () => null);
+  const { token, to, refusal } = setupLink(link ?? '');
+  return <Inner key={link ?? ''} token={link === null ? null : token} to={to} linkError={refusal} />;
 }
 
 export default function Page() {

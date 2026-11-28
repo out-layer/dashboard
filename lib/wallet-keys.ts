@@ -44,6 +44,13 @@ export function getWalletKey(walletPubkey: string): string | null {
   return store[walletPubkey]?.apiKey ?? null;
 }
 
+/** The wallet pubkeys this browser saved `apiKey` for. */
+export function walletsSavedForKey(apiKey: string): string[] {
+  return Object.entries(load())
+    .filter(([, stored]) => stored?.apiKey === apiKey)
+    .map(([walletPubkey]) => walletPubkey);
+}
+
 /** Get all saved wallet keys */
 export function getAllWalletKeys(): Record<string, StoredKey> {
   return load();

@@ -5,7 +5,8 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useNearWallet } from '@/contexts/NearWalletContext';
 import { getCoordinatorApiUrl } from '@/lib/api';
-import { saveWalletKey, getWalletKey } from '@/lib/wallet-keys';
+import { saveWalletKey, getWalletKey, walletsSavedForKey } from '@/lib/wallet-keys';
+import { untilShown } from '@/lib/payment-key-landing';
 import {
   preparePolicyWrite,
   prepareApprovedPolicy,
@@ -13,6 +14,8 @@ import {
   preparedWriteIsFresh,
   readVerifiedPolicy,
   readChainPolicy,
+  holdsWrite,
+  notStoredReason,
   PolicyLockDisagreement,
   parsePolicyResponse,
   parseApproverLine,
@@ -210,7 +213,8 @@ function AgentPolicyGate() {
       </div>
     );
   }
-  return <AgentPolicy apiKey={apiKey} />;
+  // Keyed by the key: nothing read for one wallet survives into another's page.
+  return <AgentPolicy key={apiKey} apiKey={apiKey} />;
 }
 
 type AddRequest = {
@@ -260,6 +264,11 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
   // takes it from the transaction, so it is the connected wallet and nothing
   // a field could name.
   const owner = accountId ?? '';
+  /** The account connected now: reads made for another one are dropped. */
+  const accountNow = useRef(owner);
+  useEffect(() => {
+    accountNow.current = owner;
+  }, [owner]);
 
   const [tokens, setTokens] = useState<PolicyToken[] | null>(null);
   /**
@@ -284,6 +293,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
    * opens nothing, and this page would lock itself out.
    */
   const [nextBrowserKey, setNextBrowserKey] = useState<string | null>(null);
+  /** A key a sent write adds, kept on screen while the chain does not show the write yet. */
+  const [unconfirmedKey, setUnconfirmedKey] = useState<string | null>(null);
 
   // Approval
   const [requireApproval, setRequireApproval] = useState(false);
@@ -385,6 +396,17 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     if (!apiKeyHash) return;
     let cancelled = false;
     (async () => {
+      // A run starts from nothing: what an earlier run read was for another account.
+      setLoading(true);
+      prepareRun.current++;
+      setError(null);
+      setUnconfirmedKey(null);
+      setWalletInfo(null);
+      setChain(null);
+      setExistingPolicy(null);
+      setStoredPolicy(null);
+      setPendingWrite(null);
+      setStored(false);
       setPolicyUnread(null);
       setChainBlock(null);
       try {
@@ -399,6 +421,13 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         }
         const data = await addressResp.json();
         const info: WalletInfo = { wallet_id: data.wallet_id, address: data.address, vault_id: data.vault_id ?? null };
+        // This browser saved the key for a wallet: the API must name that wallet.
+        const savedFor = walletsSavedForKey(apiKey);
+        if (savedFor.some((pubkey) => pubkey !== `ed25519:${info.address}`)) {
+          throw new Error(
+            `Do not go on: the API answered the wallet ${info.address} for this key, and this browser saved the key for ${savedFor.map((pubkey) => pubkey.replace(/^ed25519:/, '')).join(', ')}. Nothing is shown and nothing can be stored.`,
+          );
+        }
         const catalog = tokensResp && tokensResp.ok ? policyTokensFromCatalog(await tokensResp.json().catch(() => null)) : null;
 
         // What the chain holds, through this page's own RPC: whose policy it is,
@@ -585,6 +614,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
   /** The one place the wallet opens: a click on a button that names the transaction. */
   const handleStore = async (write: PreparedPolicyWrite) => {
     if (!walletInfo) return;
+    const sentBy = owner;
     setError(null);
     setNotice(null);
     setSubmitting(true);
@@ -596,23 +626,45 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         prepared: write,
         signAndSendTransaction,
       });
-      // Kept in this browser, for this page and the approvals.
-      saveWalletKey(write.write.walletPubkey, nextBrowserKey ?? apiKey);
-      const onChain = await readChainPolicy({ contractId, walletPubkey: write.write.walletPubkey, owner, viewMethod });
-      setChain(onChain);
+    } catch (err) {
+      // A refused wallet, or a transaction that failed, leaves the prepared write where it was.
+      setError((err as Error).message);
+      setSubmitting(false);
+      return;
+    }
+    setNotice('The transaction was sent. Waiting for its block to be final…');
+    try {
+      // Stored means the chain holds this ciphertext under this account: only
+      // then is the key kept in this browser and shown for the agent.
+      const landed = await untilShown({
+        read: () => readChainPolicy({ contractId, walletPubkey: write.write.walletPubkey, owner: sentBy, viewMethod }),
+        shows: (onChain) => holdsWrite(onChain, write.write),
+        current: () => accountNow.current === sentBy,
+      });
+      setNotice(null);
+      if (landed.kind === 'left') return;
+      if (landed.kind !== 'shown') {
+        // The wallet reported no failure, so the transaction may still land:
+        // what was prepared stays, and a key this write adds stays on screen.
+        if (landed.kind === 'not_shown') setChain(landed.state);
+        setUnconfirmedKey(nextBrowserKey);
+        setError(
+          `The transaction was sent, but the chain does not show this policy yet: ${notStoredReason(landed)}. ` +
+            'Nothing was saved in this browser. ' +
+            (nextBrowserKey ? 'Copy the new key below before you reload: it is shown only here. ' : '') +
+            'Reload the page in a minute to see what the chain holds.',
+        );
+        return;
+      }
       setPrepared(null);
       setApprovedPrepared(null);
       setPendingWrite(null);
-      if (onChain.status !== 'owned') {
-        setNotice('The transaction was sent, but the policy is not readable on chain yet. Reload this page in a moment: the wallet is protected only once the policy shows here.');
-      } else {
-        setExistingPolicy(true);
-        setStored(true);
-        window.scrollTo({ top: 0 });
-      }
-    } catch (err) {
-      // A refused wallet leaves the prepared write where it was.
-      setError((err as Error).message);
+      setUnconfirmedKey(null);
+      setChain(landed.state);
+      saveWalletKey(write.write.walletPubkey, nextBrowserKey ?? apiKey);
+      setExistingPolicy(true);
+      setStored(true);
+      window.scrollTo({ top: 0 });
     } finally {
       setSubmitting(false);
     }
@@ -1028,6 +1080,11 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
       {error && (
         <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 p-3">
           <p className="text-sm text-destructive-text">{error}</p>
+          {unconfirmedKey && (
+            <div className="mt-2 rounded-md border border-border bg-card px-3 py-2 font-mono text-sm break-all">
+              <CopyText value={unconfirmedKey} />
+            </div>
+          )}
         </div>
       )}
       {notice && (

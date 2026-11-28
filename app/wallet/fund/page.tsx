@@ -6,6 +6,7 @@ import { useNearWallet } from '@/contexts/NearWalletContext';
 import WalletConnectionModal from '@/components/WalletConnectionModal';
 import { actionCreators } from '@near-js/transactions';
 import { getTransactionUrl } from '@/lib/explorer';
+import { needsStorageRegistration } from '@/lib/near-rpc';
 
 interface TokenMeta {
   symbol: string;
@@ -173,12 +174,7 @@ function FundContent() {
         // Check if receiver needs storage registration on token contract
         // When depositing to intents, the receiver is intents.near (not the agent)
         const storageTarget = depositToIntents ? 'intents.near' : to;
-        const storage = await viewMethod({
-          contractId: tokenParam,
-          method: 'storage_balance_of',
-          args: { account_id: storageTarget },
-        });
-        setNeedsStorage(!storage);
+        setNeedsStorage(await needsStorageRegistration(viewMethod, tokenParam, storageTarget));
       }
     } catch (e: unknown) {
       const errMsg = e instanceof Error ? e.message : String(e);

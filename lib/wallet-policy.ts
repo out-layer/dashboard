@@ -1,6 +1,7 @@
 import { PublicKey } from '@near-js/crypto';
 import { actionCreators } from '@near-js/transactions';
 import { sha256 } from '@noble/hashes/sha256';
+import type { Landing } from './payment-key-landing';
 
 // ============================================================================
 // Types
@@ -1687,7 +1688,13 @@ export async function storePreparedPolicy(params: {
     BigInt('100000000000000'),
     BigInt(depositYocto),
   );
-  await signAndSendTransaction({ receiverId: contractId, actions: [action] });
+  const outcome = await signAndSendTransaction({ receiverId: contractId, actions: [action] });
+  const failure = (outcome as { status?: { Failure?: unknown } } | null | undefined)?.status?.Failure;
+  if (failure != null) {
+    throw new Error(
+      `The transaction failed, and the policy was not stored: ${typeof failure === 'string' ? failure : JSON.stringify(failure)}`,
+    );
+  }
 
   // The coordinator re-reads the chain; nothing of the policy is sent here.
   await fetch(`${coordinatorUrl}/wallet/v1/invalidate-cache`, {
@@ -1695,6 +1702,29 @@ export async function storePreparedPolicy(params: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ wallet_id: walletId }),
   }).catch(() => {});
+}
+
+/**
+ * Whether the chain holds `write` as the wallet's policy: a policy of the
+ * connected account (`readChainPolicy`) whose ciphertext is the one the
+ * transaction sent. Nothing else counts as stored.
+ */
+export function holdsWrite(chain: ChainPolicy, write: ApprovedPolicyWrite): boolean {
+  return chain.status === 'owned' && chain.encryptedData === write.encryptedData;
+}
+
+/**
+ * Why the chain does not hold a write that was sent, from the reads after it
+ * (`untilShown` with `holdsWrite`) when none showed it.
+ */
+export function notStoredReason(landed: Extract<Landing<ChainPolicy>, { kind: 'not_shown' | 'unread' }>): string {
+  if (landed.kind === 'unread') {
+    return `the chain could not be read (${landed.error instanceof Error ? landed.error.message : String(landed.error)})`;
+  }
+  const chain = landed.state;
+  if (chain.status === 'blocked') return chain.reason;
+  if (chain.status === 'none') return 'the chain holds no policy for this wallet';
+  return 'the chain holds another policy for this wallet than the one this transaction sent';
 }
 
 /**
@@ -1752,17 +1782,25 @@ export async function prepareApprovedPolicy(params: {
   return { status: 'ready', prepared: { write, depositYocto: await policyStorageDeposit(contractId, viewMethod, write) } };
 }
 
-/** The contract's price for storing a write; 0.1 NEAR when the view cannot be read. */
+/**
+ * The contract's price for storing a write, in yoctoNEAR. A price this page
+ * cannot read stops the store: the deposit is never a guess.
+ */
 async function policyStorageDeposit(contractId: string, viewMethod: ViewMethod, write: ApprovedPolicyWrite): Promise<string> {
+  let cost: unknown;
   try {
-    const cost = await viewMethod({
+    cost = await viewMethod({
       contractId,
       method: 'estimate_wallet_policy_cost',
       args: { wallet_pubkey: write.walletPubkey, encrypted_data: write.encryptedData },
     });
-    if (cost) return String(cost);
   } catch (e) {
-    console.warn('estimate_wallet_policy_cost failed, using default:', e);
+    throw new Error(
+      `The contract's storage deposit for this policy could not be read (${e instanceof Error ? e.message : String(e)}). Nothing was sent: try again.`,
+    );
   }
-  return '100000000000000000000000';
+  if (typeof cost !== 'string' || !/^\d+$/.test(cost)) {
+    throw new Error("The contract answered a storage deposit for this policy that is not an amount in yoctoNEAR. Nothing was sent.");
+  }
+  return cost;
 }

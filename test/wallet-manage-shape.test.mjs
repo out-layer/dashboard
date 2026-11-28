@@ -20,3 +20,20 @@ test('freeze, unfreeze and removal run from the dialog\'s confirmation alone', (
   assert.match(page, /the key the wallet was registered with works again/);
   assert.match(page, /'delete_wallet_policy'/);
 });
+
+test('a list of wallets that could not be read is said, not shown as empty', () => {
+  for (const [path, empty] of [
+    ['../app/wallet/manage/page.tsx', 'wallets.length === 0 && !apiKeyWallet ? ('],
+    ['../app/wallet/approvals/page.tsx', '!hasPolicies ? ('],
+    ['../contexts/InboxContext.tsx', null],
+  ]) {
+    const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+    const read = source.slice(source.indexOf("'get_wallet_policies_by_owner'"), source.indexOf("'get_wallet_policies_by_owner'") + 400);
+    assert.ok(!/\.catch\(\(\) => \[\]\)/.test(read), `${path} reads a failed list as no wallets`);
+    assert.match(read, /if \(!Array\.isArray\((result|listed)\)\) throw new Error\(/, `${path} takes an answer that is not a list`);
+    if (empty) {
+      const unreadAt = source.indexOf(') : walletsUnread ? (');
+      assert.ok(unreadAt > 0 && unreadAt < source.indexOf(empty), `${path} shows the empty list before the read error`);
+    }
+  }
+});

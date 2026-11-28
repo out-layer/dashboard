@@ -44,6 +44,8 @@ function WalletManagePage() {
 
   const [showWalletModal, setShowWalletModal] = useState(false);
   const [wallets, setWallets] = useState<WalletPolicy[]>([]);
+  /** Why the list of wallets could not be read: shown instead of the list. */
+  const [walletsUnread, setWalletsUnread] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -156,11 +158,13 @@ function WalletManagePage() {
         contractId,
         method: 'get_wallet_policies_by_owner',
         args: { owner: accountId },
-      }).catch(() => []);
-
-      setWallets((result as WalletPolicy[]) || []);
+      });
+      if (!Array.isArray(result)) throw new Error('the contract answered in a form this page does not read');
+      setWallets(result as WalletPolicy[]);
+      setWalletsUnread(null);
     } catch (err) {
-      setError((err as Error).message);
+      setWallets([]);
+      setWalletsUnread(`Your wallets could not be read from the chain (${(err as Error).message}). This is not an empty list: reload the page.`);
     } finally {
       setLoading(false);
     }
@@ -368,6 +372,10 @@ function WalletManagePage() {
  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
           </svg>
  <span className="ml-3 text-muted-foreground">Loading wallets...</span>
+        </div>
+      ) : walletsUnread ? (
+        <div className="max-w-3xl rounded-md border border-destructive/30 bg-destructive/10 p-3">
+          <p className="text-sm text-destructive-text">{walletsUnread}</p>
         </div>
       ) : wallets.length === 0 && !apiKeyWallet ? (
         <EmptyState

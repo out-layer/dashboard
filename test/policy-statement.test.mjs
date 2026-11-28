@@ -540,6 +540,7 @@ test('a stored policy whose plaintext does not verify shows its reason and no fo
     assert.ok(!unreadView.includes(shown), `the unread view shows ${shown}`);
   }
   // each load run starts with neither reason set
-  const load = body(WALLET_PAGE, '(async () => {\n      setPolicyUnread(null);', 'wallet/v1/address');
+  const load = body(WALLET_PAGE, '// A run starts from nothing', 'wallet/v1/address');
+  assert.ok(load.includes('setPolicyUnread(null);'), 'a load run keeps the last run\'s unread reason');
   assert.ok(load.includes('setChainBlock(null);'), 'a load run keeps the last run\'s reason');
 });

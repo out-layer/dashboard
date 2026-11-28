@@ -259,6 +259,44 @@ export async function sha256(message: string): Promise<string> {
   return hashHex;
 }
 
+/** A view whose execution in the contract failed, with the VM's text (`result.error`). */
+export class ViewExecutionError extends Error {
+  readonly vmError: string;
+  constructor(method: string, vmError: string) {
+    super(`The view ${method} failed: ${vmError}`);
+    this.name = 'ViewExecutionError';
+    this.vmError = vmError;
+  }
+}
+
+/** The VM's text, as the NEAR RPC answers it, for a view of a method the contract does not have. */
+export const METHOD_NOT_FOUND = 'wasm execution failed with error: MethodResolveError(MethodNotFound)';
+
+/** Whether a view failed because the contract has no such method, and for no other reason. */
+export function isMethodNotFound(e: unknown): boolean {
+  return e instanceof ViewExecutionError && e.vmError === METHOD_NOT_FOUND;
+}
+
+/**
+ * Whether `accountId` has to be registered (NEP-145) on the token `tokenId`
+ * before it can receive it. A token without `storage_balance_of` has no
+ * storage to register; any other failure to read it is thrown.
+ */
+export async function needsStorageRegistration(
+  viewMethod: (params: { contractId: string; method: string; args?: Record<string, unknown> }) => Promise<unknown>,
+  tokenId: string,
+  accountId: string,
+): Promise<boolean> {
+  let storage: unknown;
+  try {
+    storage = await viewMethod({ contractId: tokenId, method: 'storage_balance_of', args: { account_id: accountId } });
+  } catch (e) {
+    if (isMethodNotFound(e)) return false;
+    throw e;
+  }
+  return !storage;
+}
+
 /**
  * The value a `call_function` query answered, from the RPC's JSON body.
  * Throws when the RPC answers an error, when the contract's execution failed
@@ -272,7 +310,7 @@ export function viewQueryValue(data: unknown, method: string): unknown {
     throw new Error(typeof body.error.message === 'string' && body.error.message ? body.error.message : 'View method call failed');
   }
   if (body.result?.error !== undefined && body.result?.error !== null) {
-    throw new Error(`The view ${method} failed: ${String(body.result.error)}`);
+    throw new ViewExecutionError(method, String(body.result.error));
   }
   const bytes = body.result?.result;
   if (!Array.isArray(bytes) || bytes.length === 0 || !bytes.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) {

@@ -76,6 +76,8 @@ function WalletApprovalsContent() {
   const [paidNewAddress, setPaidNewAddress] = useState<{ wallet: string; address: string } | null>(null);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [hasPolicies, setHasPolicies] = useState(false);
+  /** Why the owner's wallets could not be read: shown instead of the list. */
+  const [walletsUnread, setWalletsUnread] = useState<string | null>(null);
   const [nextRefreshIn, setNextRefreshIn] = useState<number | null>(null);
   // Cached wallet pubkeys (loaded once from contract, reused for polling)
   const walletPubkeysRef = useRef<string[]>([]);
@@ -176,11 +178,20 @@ function WalletApprovalsContent() {
     setError(null);
 
     try {
-      const wallets = await viewMethodRef.current({
-        contractId,
-        method: 'get_wallet_policies_by_owner',
-        args: { owner: accountId },
- }).catch(() => []) as Array<{ wallet_pubkey: string; frozen?: boolean }>;
+      let wallets: Array<{ wallet_pubkey: string; frozen?: boolean }>;
+      try {
+        const listed = await viewMethodRef.current({
+          contractId,
+          method: 'get_wallet_policies_by_owner',
+          args: { owner: accountId },
+        });
+        if (!Array.isArray(listed)) throw new Error('the contract answered in a form this page does not read');
+        wallets = listed;
+      } catch (err) {
+        setWalletsUnread(`Your wallets could not be read from the chain (${(err as Error).message}). This is not an empty list: reload the page.`);
+        return;
+      }
+      setWalletsUnread(null);
 
       const pubkeys = wallets.map(w => w.wallet_pubkey);
       setFrozenWallets(new Set(wallets.filter((w) => w.frozen).map((w) => w.wallet_pubkey)));
@@ -435,6 +446,10 @@ function WalletApprovalsContent() {
  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
           </svg>
  <span className="ml-3 text-muted-foreground">Loading approvals...</span>
+        </div>
+      ) : walletsUnread ? (
+        <div className="max-w-3xl rounded-md border border-destructive/30 bg-destructive/10 p-3">
+          <p className="text-sm text-destructive-text">{walletsUnread}</p>
         </div>
       ) : !hasPolicies ? (
         <EmptyState

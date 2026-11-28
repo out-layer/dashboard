@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStor
 import { KeyPair } from '@near-js/crypto';
 import { PageHeader } from '@/components/ui/page-header';
 import { useNearWallet } from '@/contexts/NearWalletContext';
+import { SkillUrlBox } from '@/components/ui/skill-url-box';
 import { getCoordinatorApiUrl } from '@/lib/api';
 import { getVaultNetworkConfig } from '@/lib/vault';
 import {
@@ -88,6 +89,7 @@ interface Setup extends TeeKeyAnswer {
 }
 
 
+const SKILL_URL = 'https://skills.outlayer.ai/agent-custody/SKILL.md';
 const near = (yocto: bigint) => (Number(yocto / BigInt(1e21)) / 1000).toString();
 
 
@@ -628,7 +630,15 @@ function Inner({ token, to, linkError }: { token: string | null; to: string | nu
 
       <div className="space-y-4">
         {token === '' && (
-          <p className="text-sm text-muted-foreground">This page opens from the link your agent gives you. Ask the agent for the link.</p>
+          <>
+            <p className="text-sm text-muted-foreground">This page opens from the link your agent gives you. Ask the agent for the link.</p>
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">
+                An agent that does not know how yet: give it this skill and ask it to set up on-chain custody.
+              </p>
+              <SkillUrlBox url={SKILL_URL} />
+            </div>
+          </>
         )}
         {(error || tokenError) && <Failure>{error || tokenError}</Failure>}
         {token && !tokenError && !setup && !error && <p className="text-sm text-muted-foreground">Reading the link…</p>}

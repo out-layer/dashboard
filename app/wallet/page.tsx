@@ -11,6 +11,9 @@ import {
   prepareApprovedPolicy,
   storePreparedPolicy,
   preparedWriteIsFresh,
+  readVerifiedPolicy,
+  readChainPolicy,
+  PolicyLockDisagreement,
   parsePolicyResponse,
   parseApproverLine,
   tokenLimitsProblems,
@@ -30,9 +33,12 @@ import {
   type AutoApproval,
   type AutoWindow,
   type Approver,
+  type ChainPolicy,
   type PolicyForm,
   type PreparedPolicyWrite,
+  type PreparePolicyResult,
 } from '@/lib/wallet-policy';
+import { getVaultNetworkConfig } from '@/lib/vault';
 import { useApiKeyHash } from '@/hooks/useApiKeyHash';
 import { usePolicyForm } from '@/hooks/usePolicyForm';
 import { PageHeader } from '@/components/ui/page-header';
@@ -104,6 +110,15 @@ function countApprovers(primaryOwner: string, additional: string): number {
     .filter((line) => line.split(',')[0]?.trim())
     .length;
   return (primaryOwner ? 1 : 0) + extra;
+}
+
+/** A policy's plaintext, laid out to be read; shown as it is when it is not JSON. */
+function prettyPolicy(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
 }
 
 /** What `/wallet/new` left for this page about a sponsor code it redeemed. */
@@ -225,8 +240,16 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
   const [sponsorNote, setSponsorNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [existingPolicy, setExistingPolicy] = useState<boolean | null>(null);
-  /** The policy on chain could not be read back: storing the form would replace it unseen. */
-  const [policyUnread, setPolicyUnread] = useState(false);
+  /** Why the policy on chain is not shown: its plaintext could not be read, or did not verify. */
+  const [policyUnread, setPolicyUnread] = useState<string | null>(null);
+  /**
+   * Why this page shows no form at all and stores nothing: the chain could not
+   * be read, the policy is another account's, or the API and the chain
+   * disagree on whether the policy is locked.
+   */
+  const [chainBlock, setChainBlock] = useState<{ reason: string; storedBy: string | null } | null>(null);
+  /** What this page's own read of the chain found for the wallet: a write is prepared against it. */
+  const [chain, setChain] = useState<ChainPolicy | null>(null);
   /** The policy is on chain as of this visit's own transaction. */
   const [stored, setStored] = useState(false);
   const [addRequest, setAddRequest] = useState<AddRequest | null>(null);
@@ -273,7 +296,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
    */
   const [lockPolicy, setLockPolicy] = useState(false);
   /** A write the current policy's approvers have to release before it goes on chain. */
-  const [pendingWrite, setPendingWrite] = useState<{ approvalId: string; requestId: string; requiredApprovals: number } | null>(null);
+  const [pendingWrite, setPendingWrite] = useState<Extract<PreparePolicyResult, { pending: true }> | null>(null);
   const [pickingUp, setPickingUp] = useState(false);
   /** The approvers' released write, read and priced: one click from the chain. */
   const [approvedPrepared, setApprovedPrepared] = useState<PreparedPolicyWrite | null>(null);
@@ -362,6 +385,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     if (!apiKeyHash) return;
     let cancelled = false;
     (async () => {
+      setPolicyUnread(null);
+      setChainBlock(null);
       try {
         const headers = { Authorization: `Bearer ${apiKey}` };
         const [addressResp, tokensResp] = await Promise.all([
@@ -376,30 +401,40 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         const info: WalletInfo = { wallet_id: data.wallet_id, address: data.address, vault_id: data.vault_id ?? null };
         const catalog = tokensResp && tokensResp.ok ? policyTokensFromCatalog(await tokensResp.json().catch(() => null)) : null;
 
-        const onChain = await viewMethod({
-          contractId,
-          method: 'get_wallet_policy',
-          args: { wallet_pubkey: `ed25519:${info.address}` },
-        }).catch(() => null);
+        // What the chain holds, through this page's own RPC: whose policy it is,
+        // its ciphertext and whether it is locked.
+        const onChain = await readChainPolicy({ contractId, walletPubkey: `ed25519:${info.address}`, owner, viewMethod });
         if (cancelled) return;
 
         setWalletInfo(info);
         setTokens(catalog);
         setSponsorNote(takeSponsorNote(info.address));
+        setChain(onChain);
+        setChainBlock(onChain.status === 'blocked' ? { reason: onChain.reason, storedBy: onChain.storedBy } : null);
 
-        if (onChain === null) {
+        if (onChain.status === 'blocked') {
+          setExistingPolicy(null);
+        } else if (onChain.status === 'none') {
           setExistingPolicy(false);
           setPolicyForm(applyRequested(startingForm('protected', info.address, catalog)));
         } else {
           setExistingPolicy(true);
-          const resp = await fetch(`${coordinatorUrl}/wallet/v1/policy`, { headers });
+          // The policy shown is the one the chain holds: its ciphertext from
+          // this page's own read of the contract, its plaintext only under
+          // the keystore's statement over that ciphertext.
+          const policy = await readVerifiedPolicy({
+            coordinatorUrl,
+            apiKey,
+            daoId: getVaultNetworkConfig(network).keystoreDaoId,
+            walletPubkey: `ed25519:${info.address}`,
+            encryptedData: onChain.encryptedData,
+            viewMethod,
+          }).catch((err: Error) => err);
           if (cancelled) return;
-          if (!resp.ok) {
-            setPolicyUnread(true);
+          if (policy instanceof Error) {
+            setPolicyUnread(policy.message);
           } else {
-            const policy = await resp.json();
             const parsed = parsePolicyResponse(policy, apiKeyHash);
-            if (cancelled) return;
             setStoredPolicy(policy);
             setPolicyForm(applyRequested(parsed.form));
             setInertCapabilities(parsed.inertCapabilities);
@@ -411,11 +446,12 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
               const lines = parsed.approval.approvers.split('\n');
               setOwnerPubkey(lines.map(parseApproverLine).find((a) => a?.id === owner)?.pubkey);
               setAdditionalApprovers(lines.filter((line) => parseApproverLine(line)?.id !== owner).join('\n'));
-              const excluded = (policy.approval?.excluded_types || []) as string[];
+              const storedApproval = (policy.approval ?? {}) as { excluded_types?: string[]; locked?: unknown; auto_up_to?: unknown };
+              const excluded = storedApproval.excluded_types || [];
               setApprovalTypes(new Set(ALL_APPROVAL_TYPES.filter((t) => !excluded.includes(t))));
               setOtherExcluded(excluded.filter((t) => !ALL_APPROVAL_TYPES.includes(t)));
-              setLockPolicy(Boolean(policy.approval?.locked));
-              const storedAuto = parseAutoUpTo(policy.approval?.auto_up_to);
+              setLockPolicy(Boolean(storedApproval.locked));
+              const storedAuto = parseAutoUpTo(storedApproval.auto_up_to);
               setAuto(storedAuto.auto);
               setAutoSeveral(storedAuto.several);
             }
@@ -463,9 +499,6 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
 
   /** Why the form cannot be stored as it stands, or `null`. */
   const policyProblem: string | null = (() => {
-    if (policyUnread) {
-      return 'The policy on chain could not be read, so this form does not show it. Reload the page before changing anything: storing now would replace it.';
-    }
     // The keystore refuses a signing request carrying more than MAX_APPROVERS
     // votes, so a larger set could never reach its threshold.
     if (requireApproval && countApprovers(owner, additionalApprovers) > MAX_APPROVERS) {
@@ -501,7 +534,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
 
   /** Encrypt, sign and price the policy on screen. Opens no wallet. */
   const runPrepare = useCallback(async (jsonText: string) => {
-    if (!walletInfo || !accountId) return;
+    if (!walletInfo || !accountId || !chain) return;
     const run = ++prepareRun.current;
     setPreparing(true);
     setPrepareFailure(null);
@@ -515,7 +548,10 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         // The connected wallet sends the transaction, so it is the account the
         // signature must name.
         callerAccountId: accountId,
+        walletPubkey: `ed25519:${walletInfo.address}`,
+        keystoreDaoId: getVaultNetworkConfig(network).keystoreDaoId,
         viewMethod,
+        chain,
       });
       if (run !== prepareRun.current) return;
       if (result.pending) {
@@ -526,11 +562,14 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         setPrepared({ jsonText, caller: accountId, write: result.prepared });
       }
     } catch (err) {
-      if (run === prepareRun.current) setPrepareFailure({ jsonText, message: (err as Error).message });
+      if (run !== prepareRun.current) return;
+      // The API and the chain disagree: the page stops, and only a reload reads them again.
+      if (err instanceof PolicyLockDisagreement) setChainBlock({ reason: err.message, storedBy: null });
+      else setPrepareFailure({ jsonText, message: (err as Error).message });
     } finally {
       if (run === prepareRun.current) setPreparing(false);
     }
-  }, [walletInfo, apiKey, accountId, coordinatorUrl, contractId, viewMethod]);
+  }, [walletInfo, apiKey, accountId, coordinatorUrl, contractId, network, viewMethod, chain]);
 
   // A wallet with NO policy on chain is prepared as the form is filled, so the
   // button that opens the wallet has nothing to wait for. Only then: replacing
@@ -559,15 +598,12 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
       });
       // Kept in this browser, for this page and the approvals.
       saveWalletKey(write.write.walletPubkey, nextBrowserKey ?? apiKey);
-      const onChain = await viewMethod({
-        contractId,
-        method: 'get_wallet_policy',
-        args: { wallet_pubkey: write.write.walletPubkey },
-      }).catch(() => null);
+      const onChain = await readChainPolicy({ contractId, walletPubkey: write.write.walletPubkey, owner, viewMethod });
+      setChain(onChain);
       setPrepared(null);
       setApprovedPrepared(null);
       setPendingWrite(null);
-      if (onChain === null) {
+      if (onChain.status !== 'owned') {
         setNotice('The transaction was sent, but the policy is not readable on chain yet. Reload this page in a moment: the wallet is protected only once the policy shows here.');
       } else {
         setExistingPolicy(true);
@@ -594,6 +630,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         apiKey,
         requestId: pendingWrite.requestId,
         contractId,
+        walletPubkey: pendingWrite.walletPubkey,
+        encryptedData: pendingWrite.encryptedData,
         viewMethod,
       });
       if (outcome.status === 'pending_approval') {
@@ -635,6 +673,41 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         <PageHeader {...HEADER} />
         <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3">
           <p className="text-sm text-destructive-text">{error ?? 'The wallet could not be read.'}</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (chainBlock) {
+    return (
+      <div className="w-full">
+        <PageHeader
+          {...HEADER}
+          badge={chainBlock.storedBy ? <Badge variant="destructive">Policy stored by another account</Badge> : undefined}
+        />
+        <div className="max-w-3xl rounded-md border border-destructive/30 bg-destructive/10 p-3">
+          <p className="text-sm text-destructive-text">{chainBlock.reason}</p>
+        </div>
+        <p className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
+          <span>
+            Agent wallet named by the API <AgentChip account={walletInfo.address} className="font-mono" />
+          </span>
+          <span>
+            Your account <span className="font-mono text-foreground">{owner}</span>
+          </span>
+        </p>
+      </div>
+    );
+  }
+
+  if (policyUnread) {
+    return (
+      <div className="w-full">
+        <PageHeader {...HEADER} />
+        <div className="max-w-3xl rounded-md border border-destructive/30 bg-destructive/10 p-3">
+          <p className="text-sm text-destructive-text">
+            The policy on chain is not shown: {policyUnread} This page shows no form for it and stores nothing: reload the page.
+          </p>
         </div>
       </div>
     );
@@ -690,6 +763,78 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
             </p>
             <HandOff />
           </section>
+        </div>
+      </div>
+    );
+  }
+
+  // A filed change is the policy the keystore stated when it was filed, and
+  // nothing else: the form is closed until it is stored or abandoned.
+  if (pendingWrite) {
+    return (
+      <div className="w-full">
+        <PageHeader {...HEADER} badge={statusBadge} />
+        {error && (
+          <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 p-3">
+            <p className="text-sm text-destructive-text">{error}</p>
+          </div>
+        )}
+        {notice && (
+          <div className="mb-4 rounded-md border border-info/30 bg-info/10 p-3">
+            <p className="text-sm text-info">{notice}</p>
+          </div>
+        )}
+        <div className="max-w-3xl rounded-md border border-accent/50 bg-card p-4">
+          <p className="mb-2 text-sm text-foreground">
+            The policy on chain is locked: this change (approval{' '}
+            <code className="rounded bg-card-muted px-1">{pendingWrite.approvalId}</code>) needs{' '}
+            {pendingWrite.requiredApprovals} vote(s) of its approvers, given on the{' '}
+            <Link href="/wallet/approvals" className="text-accent-text underline">Approvals</Link> page. Once they have
+            voted, one transaction from your wallet stores the policy below for{' '}
+            <AgentChip account={walletInfo.address} className="font-mono" /> under your account, replacing the current one.
+          </p>
+          <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-faint-foreground">The policy this change stores</p>
+          <pre className="mt-1 max-h-96 overflow-auto rounded-md border border-border bg-card-muted p-3 font-mono text-xs text-foreground">
+            {prettyPolicy(pendingWrite.policyJson)}
+          </pre>
+          <p className="mt-1 text-xs text-muted-foreground">
+            The text the keystore encrypted and stated for this wallet when the change was filed. It cannot be edited: to
+            store something else, abandon this change and file another.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            {approvedPrepared ? (
+              <button
+                type="button"
+                onClick={() => handleStore(approvedPrepared)}
+                disabled={submitting}
+                className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
+              >
+                {submitting ? 'Waiting for your wallet…' : `Sign: store the approved policy (${depositNear(approvedPrepared.depositYocto)} NEAR deposit)`}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleCheckVotes}
+                disabled={pickingUp}
+                className="rounded-lg border border-border-strong px-4 py-2 text-sm text-foreground hover:border-accent hover:text-accent-text disabled:opacity-50"
+              >
+                {pickingUp ? 'Checking the votes…' : 'Check the votes'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setPendingWrite(null);
+                setApprovedPrepared(null);
+                setError(null);
+                setNotice(`The change filed as approval ${pendingWrite.approvalId} was abandoned on this page; nothing was stored. A vote on it stores nothing without your transaction.`);
+              }}
+              disabled={submitting || pickingUp}
+              className="rounded-lg border border-border-strong px-4 py-2 text-sm text-foreground hover:border-accent hover:text-accent-text disabled:opacity-50"
+            >
+              Abandon this change
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -930,37 +1075,6 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         </div>
       )}
 
-      {pendingWrite && (
-        <div className="mb-4 rounded-md border border-accent/50 bg-card p-4">
-          <p className="mb-2 text-sm text-foreground">
-            The policy on chain is locked: this change (approval{' '}
-            <code className="rounded bg-card-muted px-1">{pendingWrite.approvalId}</code>) needs{' '}
-            {pendingWrite.requiredApprovals} vote(s) of its approvers, given on the{' '}
-            <Link href="/wallet/approvals" className="text-accent-text underline">Approvals</Link> page. Once they have
-            voted, one transaction from your wallet stores the new policy under your account, replacing the current one.
-          </p>
-          {approvedPrepared ? (
-            <button
-              type="button"
-              onClick={() => handleStore(approvedPrepared)}
-              disabled={submitting}
-              className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
-            >
-              {submitting ? 'Waiting for your wallet…' : `Sign: store the approved policy (${depositNear(approvedPrepared.depositYocto)} NEAR deposit)`}
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={handleCheckVotes}
-              disabled={pickingUp}
-              className="rounded-lg border border-border-strong px-4 py-2 text-sm text-foreground hover:border-accent hover:text-accent-text disabled:opacity-50"
-            >
-              {pickingUp ? 'Checking the votes…' : 'Check the votes'}
-            </button>
-          )}
-        </div>
-      )}
-
       <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0">
       <div className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
@@ -1093,6 +1207,12 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
               {existingPolicy ? ', replacing the current one' : ''}. Nothing opens your wallet before you press the
               button.
             </p>
+            {!existingPolicy && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                The first policy binds the wallet shown, <AgentChip account={walletInfo.address} className="font-mono" />,
+                to your account: check it is your agent&apos;s before you sign.
+              </p>
+            )}
             <details className="mt-1 text-xs text-muted-foreground">
               <summary className="text-accent-text">What this transaction does</summary>
               <ul className="mt-2 list-disc space-y-1 pl-4">

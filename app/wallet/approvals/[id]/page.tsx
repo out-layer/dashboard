@@ -10,7 +10,9 @@ import { checkOpAgainstHash, type OpCheck } from '@/lib/approval-hash';
 import { AgentChip } from '@/components/ui/agent-chip';
 import { implicitAccountOf } from '@/lib/short-account';
 import { getWalletKey } from '@/lib/wallet-keys';
-import { readWalletPolicy, unlistedDestination, paymentDestination } from '@/lib/approval-address';
+import { unlistedDestination, paymentDestination } from '@/lib/approval-address';
+import { readPolicyOnChain } from '@/lib/wallet-policy';
+import { getVaultNetworkConfig } from '@/lib/vault';
 
 interface ApprovalDetail {
   id: string;
@@ -50,7 +52,7 @@ function ApprovalDetailContent() {
   const router = useRouter();
   const approvalId = params.id as string;
 
-  const { network, contractId, signMessage, isConnected } = useNearWallet();
+  const { accountId, network, contractId, viewMethod, signMessage, isConnected } = useNearWallet();
   const coordinatorUrl = getCoordinatorApiUrl(network);
 
   const [approval, setApproval] = useState<ApprovalDetail | null>(null);
@@ -61,6 +63,8 @@ function ApprovalDetailContent() {
   const [success, setSuccess] = useState<string | null>(null);
   /** The address this operation pays, when the wallet's address list does not name it. */
   const [newAddress, setNewAddress] = useState<string | null>(null);
+  /** Why the wallet's policy is not used for the note about a new address: it did not verify, or could not be read. */
+  const [policyFailure, setPolicyFailure] = useState<string | null>(null);
   /** The operation ran on this page's approval: where to go next is the owner's choice. */
   const [executed, setExecuted] = useState(false);
 
@@ -85,14 +89,28 @@ function ApprovalDetailContent() {
       setApproval(data);
       // Judged on the operation the hash was tied to, read with the key this browser holds.
       const walletKey = check.status === 'match' && paymentDestination(check.op) ? getWalletKey(data.wallet_pubkey) : null;
-      const policy = walletKey ? await readWalletPolicy(coordinatorUrl, walletKey) : null;
-      setNewAddress(check.status === 'match' ? unlistedDestination(policy, check.op) : null);
+      // The policy is the one on chain, read through this page's own RPC and
+      // shown only under the keystore's statement; one that does not verify
+      // is said to be so, and judges nothing.
+      const policy = walletKey
+        ? await readPolicyOnChain({
+            coordinatorUrl,
+            apiKey: walletKey,
+            daoId: getVaultNetworkConfig(network).keystoreDaoId,
+            contractId,
+            walletPubkey: data.wallet_pubkey,
+            owner: accountId ?? '',
+            viewMethod,
+          }).catch((err: Error) => err)
+        : null;
+      setPolicyFailure(policy instanceof Error ? policy.message : null);
+      setNewAddress(check.status === 'match' && !(policy instanceof Error) ? unlistedDestination(policy, check.op) : null);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [approvalId, coordinatorUrl]);
+  }, [approvalId, coordinatorUrl, network, contractId, viewMethod, accountId]);
 
   useEffect(() => {
     loadApproval();
@@ -313,6 +331,16 @@ function ApprovalDetailContent() {
               </p>
             )}
           </div>
+
+          {policyFailure && (
+ <div className="bg-warning/10 border border-warning/30 rounded-md p-4">
+ <p className="text-sm font-medium text-foreground">This wallet&apos;s policy is not shown</p>
+ <p className="mt-1 text-sm text-muted-foreground">
+                {policyFailure} Whether the address this pays is on the wallet&apos;s address list is not known here: read
+                the address before you approve.
+              </p>
+            </div>
+          )}
 
           {newAddress && (
  <div className="bg-warning/10 border border-warning/30 rounded-md p-4">

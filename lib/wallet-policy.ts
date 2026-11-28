@@ -1,4 +1,6 @@
+import { PublicKey } from '@near-js/crypto';
 import { actionCreators } from '@near-js/transactions';
+import { sha256 } from '@noble/hashes/sha256';
 
 // ============================================================================
 // Types
@@ -360,6 +362,11 @@ export function decimalFromUnits(units: string, decimals: number): string {
   const whole = padded.slice(0, -decimals).replace(/^0+(?=\d)/, '');
   const frac = padded.slice(-decimals).replace(/0+$/, '');
   return frac ? `${whole}.${frac}` : whole;
+}
+
+/** A decimal amount with the minimal units it is stored as: `12.5 (12500000 minimal units)`. */
+export function withUnits(units: string, decimals: number): string {
+  return `${decimalFromUnits(units, decimals)} (${units} minimal units)`;
 }
 
 /**
@@ -777,7 +784,7 @@ export interface ParsedPolicy {
 }
 
 /**
- * Parse the coordinator's GET /wallet/v1/policy response into form fields.
+ * Parse a policy document (the one on chain, read and verified: `readVerifiedPolicy`) into form fields.
  * `currentApiKeyHash` is excluded from additional_key_hashes (it's auto-included).
  */
 /**
@@ -1093,8 +1100,10 @@ export function summarizePolicy(
   }
   if (sends && !form.cross_chain_withdraw_enabled) cannot.push('Send to another chain.');
 
-  // Limits, token by token.
-  const amount = (units: string, decimals: number) => decimalFromUnits(units, decimals);
+  // Limits, token by token. A token's decimals come from the API's catalog,
+  // and the policy stores minimal units: the figure is shown with the units
+  // it stands for, so a wrong scale is there to be seen.
+  const amount = withUnits;
   const limitWords = (values: Record<LimitWindow, string>) =>
     LIMIT_WINDOWS.filter((w) => values[w]).map((w) => `${values[w]} ${WINDOW_WORDS[w]}`).join(', ');
   const nativeWords = limitWords({
@@ -1164,7 +1173,7 @@ export function summarizePolicy(
       .map(([token, units]) => {
         if (token === NATIVE_TOKEN_KEY) return `${yoctoToNear(units)} NEAR`;
         const label = options.tokenLabel?.(token) ?? null;
-        return label ? `${decimalFromUnits(units, label.decimals)} ${label.symbol}` : `${units} ${token} (minimal units)`;
+        return label ? `${withUnits(units, label.decimals)} ${label.symbol}` : `${units} ${token} (minimal units)`;
       });
     if (alone.length > 0 && options.auto) {
       can.push(`Send NEAR, and withdraw or transfer from the Intents balance, without asking you while the total stays within ${alone.join(', ')} ${AUTO_WINDOW_WORDS[options.auto.window]}; past that, and for every other operation you chose, it waits for your approval.`);
@@ -1184,11 +1193,304 @@ export function summarizePolicy(
 }
 
 // ============================================================================
-// Store a policy: prepare (encrypt → sign → estimate, no wallet) and store
-// (one transaction, from a click)
+// A policy's ciphertext, held to the keystore's statement
 // ============================================================================
+//
+// The owner signs a policy's ciphertext into `store_wallet_policy` and reads a
+// stored policy back, both through the API, and can decrypt neither. An API
+// that swapped the ciphertext, or showed another plaintext for it, would have
+// the owner store or trust a policy they never saw. So the keystore states,
+// in a text signed with its registration key — the key the OutLayer keystore
+// DAO approved — which plaintext a ciphertext encrypts, for which wallet; the
+// page hashes the bytes it holds, builds the text itself, checks the signature
+// and asks the DAO, through its own RPC, whether that key is a keystore's.
+//
+// The plaintext is hashed as the text the API handed over, and the policy is
+// read from that same text: no second form of it exists here.
 
 type ViewMethod = (params: { contractId: string; method: string; args?: Record<string, unknown> }) => Promise<unknown>;
+
+const HEX = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+
+/** The first line of {@link policyStatement}. */
+export const POLICY_STATEMENT_TAG = 'OUTLAYER_WALLET_POLICY/V1';
+
+/**
+ * What the keystore signs about a policy: that the ciphertext whose SHA-256
+ * is `blobSha256` encrypts exactly the bytes whose SHA-256 is `policySha256`
+ * (both in hex), as the policy of the wallet the contract stores as
+ * `walletPubkey` (`ed25519:<hex>`), said by a keystore of the DAO `dao`. One
+ * field per line, joined by `\n`, with no newline at the end.
+ */
+export function policyStatement(dao: string, walletPubkey: string, blobSha256: string, policySha256: string): string {
+  return [POLICY_STATEMENT_TAG, `dao:${dao}`, `wallet:${walletPubkey}`, `blob:${blobSha256}`, `policy:${policySha256}`].join('\n');
+}
+
+/** What the API carries with a policy's ciphertext. */
+export interface PolicyStatementAnswer {
+  /** The plaintext the ciphertext encrypts, byte for byte. */
+  policy_json: string;
+  /** The keystore's registration key, `ed25519:<base58>`. */
+  keystore_public_key: string;
+  /** Its Ed25519 signature over {@link policyStatement}, in hex. */
+  policy_statement_signature: string;
+}
+
+/** What {@link verifyPolicyStatement} holds an answer to: the page's own values. */
+export interface PolicyStatementExpectation {
+  /** The keystore DAO's account. */
+  daoId: string;
+  /** The wallet's key as the contract stores it: `ed25519:<hex>`. */
+  walletPubkey: string;
+  /** The ciphertext, base64: the bytes that go into, or came from, the contract. */
+  encryptedData: string;
+  /** A view call through the page's own RPC. */
+  viewMethod: ViewMethod;
+}
+
+/**
+ * The plaintext of `expected.encryptedData`, once an approved keystore of
+ * `expected.daoId` stated that this ciphertext encrypts it for this wallet;
+ * throws with the reason otherwise.
+ */
+export async function verifyPolicyStatement(answer: unknown, expected: PolicyStatementExpectation): Promise<string> {
+  const { policy_json: plaintext, keystore_public_key: keystore, policy_statement_signature: signature } = (answer ?? {}) as Partial<
+    Record<keyof PolicyStatementAnswer, unknown>
+  >;
+  const refused = (why: string) =>
+    new Error(`Do not go on: this policy is not one OutLayer's keystore stated (${why}). Nothing was sent.`);
+  if (!/^ed25519:[0-9a-f]{64}$/.test(expected.walletPubkey)) throw refused("the wallet's key is not `ed25519:<hex>`");
+  let blob: Uint8Array;
+  try {
+    blob = Uint8Array.from(atob(expected.encryptedData), (c) => c.charCodeAt(0));
+  } catch {
+    throw refused('the encrypted policy is not base64');
+  }
+  // One spelling of the bytes: what is hashed here is what the contract is given.
+  let respelled = '';
+  for (const byte of blob) respelled += String.fromCharCode(byte);
+  if (blob.length === 0 || btoa(respelled) !== expected.encryptedData) throw refused('the encrypted policy is not plain base64');
+  if (typeof plaintext !== 'string') throw refused('it came without its plaintext');
+  let key: Uint8Array;
+  try {
+    if (typeof keystore !== 'string' || !keystore.startsWith('ed25519:')) throw new Error();
+    key = PublicKey.fromString(keystore).data;
+  } catch {
+    throw refused("the keystore's key is not an ed25519 key");
+  }
+  if (key.length !== 32) throw refused("the keystore's key is not an ed25519 key");
+  if (typeof signature !== 'string' || !/^[0-9a-f]{128}$/.test(signature)) throw refused('the statement carries no signature');
+  const signatureBytes = Uint8Array.from(signature.match(/../g)!, (pair) => Number.parseInt(pair, 16));
+
+  const statement = new TextEncoder().encode(
+    policyStatement(expected.daoId, expected.walletPubkey, HEX(sha256(blob)), HEX(sha256(new TextEncoder().encode(plaintext)))),
+  );
+  const subtle = globalThis.crypto.subtle;
+  const verifier = await subtle.importKey('raw', key as BufferSource, 'Ed25519', false, ['verify']);
+  if (!(await subtle.verify('Ed25519', verifier, signatureBytes as BufferSource, statement as BufferSource))) {
+    throw refused(`the keystore's signature does not state this plaintext for this ciphertext and this wallet under ${expected.daoId}`);
+  }
+  let approved: unknown;
+  try {
+    approved = await expected.viewMethod({ contractId: expected.daoId, method: 'is_keystore_approved', args: { public_key: keystore } });
+  } catch (e) {
+    throw new Error(`${expected.daoId} could not be read (${e instanceof Error ? e.message : String(e)}). Nothing was sent; try again.`);
+  }
+  if (approved !== true) throw refused(`${keystore} is not a keystore ${expected.daoId} approved`);
+  return plaintext;
+}
+
+/** The members of a policy `encrypt-policy` takes from its request. */
+const POLICY_MEMBERS = ['rules', 'approval', 'capabilities', 'webhook_url', 'authorized_key_hashes', 'refund_addresses'] as const;
+
+/**
+ * The document `encrypt-policy` stores for the policy `policyData` the page
+ * sends: `version` 1, not frozen, each member as sent or `null`, and the
+ * refund addresses under their chains' canonical names. Throws for a member
+ * the API does not store: it would be dropped without a word.
+ */
+export function storedPolicyDocument(policyData: Record<string, unknown>): Record<string, unknown> {
+  const unknown = Object.keys(policyData).filter((key) => !(POLICY_MEMBERS as readonly string[]).includes(key));
+  if (unknown.length > 0) {
+    throw new Error(`The policy names ${unknown.map((key) => `\`${key}\``).join(', ')} at its top level, which a policy does not hold: nothing was sent.`);
+  }
+  const refund = asObject(policyData.refund_addresses);
+  return {
+    version: 1,
+    frozen: false,
+    rules: policyData.rules ?? null,
+    approval: policyData.approval ?? null,
+    capabilities: policyData.capabilities ?? null,
+    webhook_url: policyData.webhook_url ?? null,
+    authorized_key_hashes: policyData.authorized_key_hashes ?? null,
+    refund_addresses: refund
+      ? Object.fromEntries(Object.entries(refund).map(([chain, address]) => [canonicalRefundChain(chain) ?? chain, typeof address === 'string' ? address.trim() : address]))
+      : null,
+  };
+}
+
+/** Whether two JSON values are the same: objects by their members in any order, arrays in order. */
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, i) => sameJson(item, b[i]));
+  }
+  const [left, right] = [asObject(a), asObject(b)];
+  if (!left || !right) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]));
+}
+
+/**
+ * Throws unless the plaintext `policyJson` is the policy `policyData` the
+ * page built, as `encrypt-policy` stores it ({@link storedPolicyDocument}).
+ *
+ * The text has to have one reading: it is the page's own serialisation of
+ * what it parses to, so a member written twice or a number spelled a way two
+ * parsers could read differently is refused, not compared.
+ */
+export function assertPolicyIsTheOneBuilt(policyJson: string, policyData: Record<string, unknown>): void {
+  const refused = (why: string) =>
+    new Error(`Do not go on: the policy the keystore encrypted is not the policy on this page (${why}). Nothing was sent.`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(policyJson);
+  } catch {
+    throw refused('its plaintext is not JSON');
+  }
+  if (JSON.stringify(parsed) !== policyJson) throw refused('its plaintext can be read more than one way');
+  const expected = storedPolicyDocument(policyData);
+  const document = asObject(parsed);
+  if (!document) throw refused('its plaintext is not an object');
+  for (const key of new Set([...Object.keys(expected), ...Object.keys(document)])) {
+    const both = Object.hasOwn(document, key) && Object.hasOwn(expected, key);
+    if (!both || !sameJson(document[key], expected[key])) throw refused(`\`${key}\` differs`);
+  }
+}
+
+/**
+ * The policy a ciphertext holds, read without trusting the API: the API is
+ * asked for the plaintext of `encryptedData` with the keystore's statement,
+ * and the answer is used only once {@link verifyPolicyStatement} holds it to
+ * these bytes. `encryptedData` is the caller's own — read from the contract
+ * through its own RPC. Members the document holds as `null` are left out.
+ */
+export async function readVerifiedPolicy(params: {
+  coordinatorUrl: string;
+  apiKey: string;
+  daoId: string;
+  walletPubkey: string;
+  encryptedData: string;
+  viewMethod: ViewMethod;
+}): Promise<Record<string, unknown>> {
+  const { coordinatorUrl, apiKey, daoId, walletPubkey, encryptedData, viewMethod } = params;
+  const resp = await fetch(`${coordinatorUrl}/wallet/v1/open-policy`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({ encrypted_data: encryptedData }),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({}));
+    throw new Error(err.message || `The policy could not be read (HTTP ${resp.status})`);
+  }
+  const plaintext = await verifyPolicyStatement(await resp.json(), { daoId, walletPubkey, encryptedData, viewMethod });
+  const document = asObject(JSON.parse(plaintext));
+  if (!document) throw new Error('The policy on chain is not a JSON object.');
+  return Object.fromEntries(Object.entries(document).filter(([, value]) => value !== null));
+}
+
+/** Why a policy stored under another account is not the connected account's: the contract takes changes only from its owner. */
+function storedByAnother(storedBy: unknown, account: string): string {
+  const by = typeof storedBy === 'string' && storedBy ? storedBy : 'an account the contract does not name';
+  return `The policy on chain for this wallet was stored by ${by}, not by your account ${account}. Only ${by} can change or remove it, so it is not yours and is not shown as yours.`;
+}
+
+/**
+ * The policy the contract `contractId` holds for the wallet, read and
+ * verified ({@link readVerifiedPolicy}); `null` when it holds none. The
+ * contract is read through `viewMethod`, the caller's own RPC. Throws when
+ * the chain or the API cannot be read, the policy is stored by an account
+ * other than `owner` (the connected one), or the plaintext does not verify.
+ */
+export async function readPolicyOnChain(params: {
+  coordinatorUrl: string;
+  apiKey: string;
+  daoId: string;
+  contractId: string;
+  walletPubkey: string;
+  /** The connected NEAR account: a policy stored by another is not read as its own. */
+  owner: string;
+  viewMethod: ViewMethod;
+}): Promise<Record<string, unknown> | null> {
+  const { contractId, walletPubkey, owner, viewMethod } = params;
+  if (!owner) throw new Error('Connect your NEAR account: whose policy this wallet has is checked against it.');
+  const answer = await viewMethod({ contractId, method: 'get_wallet_policy', args: { wallet_pubkey: walletPubkey } });
+  if (answer === null) return null;
+  const onChain = asObject(answer);
+  if (!onChain) throw new Error('The contract answered the policy in a form this page does not read.');
+  if (onChain.owner !== owner) throw new Error(storedByAnother(onChain.owner, owner));
+  if (typeof onChain.encrypted_data !== 'string') throw new Error('The contract answered a policy with no ciphertext.');
+  return readVerifiedPolicy({ ...params, encryptedData: onChain.encrypted_data });
+}
+
+/**
+ * What the chain holds for the wallet the API named, read through the page's
+ * own RPC before any form is shown:
+ *
+ * - `none`: no policy; the connected account may store the first one;
+ * - `owned`: a policy the connected account stored, with its ciphertext and
+ *   whether it is `locked` (its next write needs its approvers' quorum);
+ * - `blocked`: nothing is shown and nothing may be stored, for `reason`:
+ *   the chain could not be read, or the policy is another account's
+ *   (`storedBy`).
+ */
+export type ChainPolicy =
+  | { status: 'none' }
+  | { status: 'owned'; encryptedData: string; locked: boolean }
+  | { status: 'blocked'; reason: string; storedBy: string | null };
+
+export async function readChainPolicy(params: {
+  contractId: string;
+  /** The wallet the API named, as the contract stores it: `ed25519:<hex>`. */
+  walletPubkey: string;
+  /** The connected NEAR account. */
+  owner: string;
+  viewMethod: ViewMethod;
+}): Promise<ChainPolicy> {
+  const { contractId, walletPubkey, owner, viewMethod } = params;
+  const unread = (why: string): ChainPolicy => ({
+    status: 'blocked',
+    storedBy: null,
+    reason: `Could not read the wallet's policy from the chain (${why}). Nothing is shown and nothing can be stored until it is read: reload the page.`,
+  });
+  if (!owner) return unread('no NEAR account is connected');
+  let answer: unknown;
+  try {
+    answer = await viewMethod({ contractId, method: 'get_wallet_policy', args: { wallet_pubkey: walletPubkey } });
+  } catch (e) {
+    return unread(e instanceof Error ? e.message : String(e));
+  }
+  const onChain = asObject(answer);
+  if (answer !== null && !onChain) return unread('the contract answered in a form this page does not read');
+  if (onChain) {
+    if (onChain.owner !== owner) {
+      return {
+        status: 'blocked',
+        storedBy: typeof onChain.owner === 'string' ? onChain.owner : null,
+        reason: `${storedByAnother(onChain.owner, owner)} This page shows no form for it and stores nothing.`,
+      };
+    }
+    if (typeof onChain.encrypted_data !== 'string') return unread('the contract answered a policy with no ciphertext');
+    if (typeof onChain.locked !== 'boolean') return unread('the contract answered a policy without saying whether it is locked');
+  }
+  return onChain ? { status: 'owned', encryptedData: onChain.encrypted_data as string, locked: onChain.locked as boolean } : { status: 'none' };
+}
+
+// ============================================================================
+// Store a policy: prepare (encrypt → verify → sign → estimate, no wallet) and
+// store (one transaction, from a click)
+// ============================================================================
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type SignAndSendTransaction = (params: any) => Promise<any>;
 
@@ -1207,8 +1509,17 @@ export interface PreparePolicyParams {
    * anyone else, and no other signature of the wallet can be filed as a policy.
    */
   callerAccountId: string;
+  /** The wallet's key as the contract stores it, `ed25519:<hex>`: the page's own, which the write must be for. */
+  walletPubkey: string;
+  /** The keystore DAO whose approved keystore must have stated the ciphertext. */
+  keystoreDaoId: string;
   viewMethod: ViewMethod;
+  /** The page's own read of the chain ({@link readChainPolicy}): only a locked policy there makes a change wait for approvers. */
+  chain: ChainPolicy;
 }
+
+/** The API answered that a change waits for the approvers of a locked policy the chain does not hold. */
+export class PolicyLockDisagreement extends Error {}
 
 /** A signed write, as the contract's `store_wallet_policy` takes it. */
 export interface ApprovedPolicyWrite {
@@ -1236,18 +1547,33 @@ export interface PreparedPolicyWrite {
  */
 export type PreparePolicyResult =
   | { pending: false; prepared: PreparedPolicyWrite }
-  | { pending: true; approvalId: string; requestId: string; requiredApprovals: number };
+  | {
+      pending: true;
+      approvalId: string;
+      requestId: string;
+      requiredApprovals: number;
+      /** The wallet and the ciphertext that were verified: the released write must carry both. */
+      walletPubkey: string;
+      encryptedData: string;
+      /** The plaintext the keystore stated for `encryptedData`: the policy this change stores. */
+      policyJson: string;
+    };
 
 /**
  * Everything a policy write needs short of the owner's transaction: the
  * coordinator encrypts the policy to the keystore, the keystore signs it for
  * `callerAccountId`, and the contract prices its storage. Opens no wallet.
  *
+ * The ciphertext is used only once the keystore's statement holds it to this
+ * wallet and to a plaintext that is the policy the page built
+ * ({@link verifyPolicyStatement}, {@link assertPolicyIsTheOneBuilt}): this is
+ * where the owner's transaction is decided, before any click.
+ *
  * Replacing a LOCKED policy files a request with its approvers, so this is
  * not something to run speculatively against a wallet that has a policy.
  */
 export async function preparePolicyWrite(params: PreparePolicyParams): Promise<PreparePolicyResult> {
-  const { coordinatorUrl, apiKey, walletId, policyJsonText, contractId, callerAccountId, viewMethod } = params;
+  const { coordinatorUrl, apiKey, walletId, policyJsonText, contractId, callerAccountId, walletPubkey, keystoreDaoId, viewMethod } = params;
 
   if (!callerAccountId) {
     throw new Error('Connect your NEAR wallet first — the policy signature names the account that submits it.');
@@ -1275,11 +1601,15 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
     throw new Error(errorData.message || `Policy encryption failed (HTTP ${encryptResp.status})`);
   }
   const encrypted = await encryptResp.json();
+  const encryptedData: unknown = encrypted.encrypted_base64;
+  if (typeof encryptedData !== 'string') throw new Error('Policy encryption answered no ciphertext. Nothing was sent.');
+  const plaintext = await verifyPolicyStatement(encrypted, { daoId: keystoreDaoId, walletPubkey, encryptedData, viewMethod });
+  assertPolicyIsTheOneBuilt(plaintext, policyData);
 
   const signResp = await fetch(`${coordinatorUrl}/wallet/v1/sign-policy`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-    body: JSON.stringify({ encrypted_data: encrypted.encrypted_base64, caller: callerAccountId }),
+    body: JSON.stringify({ encrypted_data: encryptedData, caller: callerAccountId }),
   });
   if (!signResp.ok) {
     const signErr = await signResp.json().catch(() => ({}));
@@ -1288,19 +1618,34 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
   const signed = await signResp.json();
 
   // A locked policy: the approvers of the policy being replaced decide, and
-  // nothing goes on chain until they have.
+  // nothing goes on chain until they have. The lock is the chain's: an answer
+  // that waits for approvers of a policy the chain holds unlocked, or does not
+  // hold, is refused.
   if (signed.status === 'pending_approval') {
+    if (params.chain.status !== 'owned' || !params.chain.locked) {
+      const held = { owned: 'a policy that is not locked', none: 'no policy', blocked: 'a policy this page could not read' }[params.chain.status];
+      throw new PolicyLockDisagreement(
+        `The API says this change waits for the approvers of a locked policy, but the chain holds ${held} for this wallet. ` +
+          'The API and the chain disagree: nothing was stored. Reload the page.',
+      );
+    }
     return {
       pending: true,
       approvalId: String(signed.approval_id),
       requestId: String(signed.request_id),
       requiredApprovals: Number(signed.required_approvals ?? 0),
+      walletPubkey,
+      encryptedData,
+      policyJson: plaintext,
     };
   }
 
+  if (`ed25519:${signed.public_key_hex}` !== walletPubkey) {
+    throw new Error('Do not go on: the signature is for another wallet than the one on this page. Nothing was sent.');
+  }
   const write: ApprovedPolicyWrite = {
-    walletPubkey: `ed25519:${signed.public_key_hex}`,
-    encryptedData: encrypted.encrypted_base64,
+    walletPubkey,
+    encryptedData,
     walletSignature: signed.signature_hex,
     // All three are inside the signature: the keystore's answer, never a value of our own.
     version: Number(signed.version),
@@ -1355,12 +1700,18 @@ export async function storePreparedPolicy(params: {
 /**
  * The write a locked policy's approvers released, read off its request and
  * priced — ready for `storePreparedPolicy`. Opens no wallet.
+ *
+ * It is taken only for the wallet and the ciphertext `preparePolicyWrite`
+ * verified when the change was filed (`walletPubkey`, `encryptedData` of its
+ * pending result): a request that came back with another is refused.
  */
 export async function prepareApprovedPolicy(params: {
   coordinatorUrl: string;
   apiKey: string;
   requestId: string;
   contractId: string;
+  walletPubkey: string;
+  encryptedData: string;
   viewMethod: ViewMethod;
 }): Promise<
   | { status: 'pending_approval' }
@@ -1381,9 +1732,15 @@ export async function prepareApprovedPolicy(params: {
     return { status: 'failed', error: request.result?.error || `The request is ${request.status}` };
   }
   const result = request.result ?? {};
+  if (result.wallet_pubkey !== params.walletPubkey || result.encrypted_data !== params.encryptedData) {
+    return {
+      status: 'failed',
+      error: 'the released change is not the policy that was verified on this page when it was filed, so it was not taken',
+    };
+  }
   const write: ApprovedPolicyWrite = {
-    walletPubkey: String(result.wallet_pubkey),
-    encryptedData: String(result.encrypted_data),
+    walletPubkey: params.walletPubkey,
+    encryptedData: params.encryptedData,
     walletSignature: String(result.wallet_signature),
     version: Number(result.version),
     locked: Boolean(result.locked),

@@ -19,7 +19,9 @@ import * as inbox from '@/lib/inbox/api';
 import { checkOpAgainstHash, type OpCheck } from '@/lib/approval-hash';
 import Link from 'next/link';
 import { findKeyForWallets, getWalletKey } from '@/lib/wallet-keys';
-import { paymentDestination, readWalletPolicy, unlistedDestination } from '@/lib/approval-address';
+import { paymentDestination, unlistedDestination } from '@/lib/approval-address';
+import { readPolicyOnChain } from '@/lib/wallet-policy';
+import { getVaultNetworkConfig } from '@/lib/vault';
 
 interface PendingApproval {
   id: string;
@@ -39,6 +41,8 @@ interface PendingApproval {
   wallet_pubkey?: string;
   /** The address the payment goes to, when the wallet's address list asks about it as new. */
   new_address?: string | null;
+  /** Why the wallet's policy judges nothing here: it did not verify, or could not be read. */
+  policy_failure?: string | null;
 }
 
 /** How often the page asks again, and what the countdown counts. */
@@ -117,10 +121,23 @@ function WalletApprovalsContent() {
           const rows = await inbox.pendingApprovals(coordinatorUrl, token, pubkey);
           // The wallet's policy, read once per wallet with the key this browser
           // holds, and only when something waiting on it is a payment.
-          let policy: Promise<unknown> | null = null;
+          // It is the policy on chain, read through this page's own RPC and
+          // used only under the keystore's statement; one that does not
+          // verify is said to be so, and judges nothing.
+          let policy: Promise<Record<string, unknown> | Error | null> | null = null;
           const walletPolicy = () => {
             const key = getWalletKey(pubkey);
-            policy ??= key ? readWalletPolicy(coordinatorUrl, key) : Promise.resolve(null);
+            policy ??= key
+              ? readPolicyOnChain({
+                  coordinatorUrl,
+                  apiKey: key,
+                  daoId: getVaultNetworkConfig(network).keystoreDaoId,
+                  contractId,
+                  walletPubkey: pubkey,
+                  owner: accountId ?? '',
+                  viewMethod: viewMethodRef.current,
+                }).catch((err: Error) => err)
+              : Promise.resolve(null);
             return policy;
           };
           return await Promise.all(
@@ -131,11 +148,11 @@ function WalletApprovalsContent() {
               // say "do not sign this" before anyone reaches for the button.
               const op_check = await checkOpAgainstHash(pa.op_canonical, pa.request_hash);
               // Judged on the operation the hash was tied to, never on the server's description of it.
+              const read = op_check.status === 'match' && paymentDestination(op_check.op) ? await walletPolicy() : null;
+              const policy_failure = read instanceof Error ? read.message : null;
               const new_address =
-                op_check.status === 'match' && paymentDestination(op_check.op)
-                  ? unlistedDestination(await walletPolicy(), op_check.op)
-                  : null;
-              return { ...pa, wallet_pubkey: pubkey, op_check, new_address };
+                op_check.status === 'match' && read && !(read instanceof Error) ? unlistedDestination(read, op_check.op) : null;
+              return { ...pa, wallet_pubkey: pubkey, op_check, new_address, policy_failure };
             }),
           );
         } catch (e) {
@@ -150,7 +167,7 @@ function WalletApprovalsContent() {
         ? `${unasked.length} of ${pubkeys.length} wallets could not be asked about, so this list may be incomplete: ${unasked[0]}`
         : null,
     );
-  }, [coordinatorUrl, token]);
+  }, [coordinatorUrl, token, network, contractId, accountId]);
 
   // Initial load: get wallet pubkeys from contract (once), then fetch approvals
   const loadApprovals = useCallback(async () => {
@@ -486,6 +503,16 @@ function WalletApprovalsContent() {
                     </p>
                   </div>
                 </div>
+
+                {approval.policy_failure && (
+ <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3">
+ <p className="text-sm font-medium text-foreground">This wallet&apos;s policy is not shown</p>
+ <p className="mt-1 text-sm text-muted-foreground">
+                      {approval.policy_failure} Whether the address this pays is on the wallet&apos;s address list is not
+                      known here: read the address before you approve.
+                    </p>
+                  </div>
+                )}
 
                 {approval.new_address && (
  <div className="mt-3 rounded-md border border-warning/30 bg-warning/10 p-3">

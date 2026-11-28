@@ -20,9 +20,9 @@ export function listsAddress(listed: string, destination: string): boolean {
 }
 
 /**
- * The address a payment goes to, when `policy` (as `GET /wallet/v1/policy`
- * answers it) is an address list that asks about addresses it does not name
- * and this is one. `null` otherwise.
+ * The address a payment goes to, when `policy` (the wallet's policy on chain,
+ * read and verified: `readPolicyOnChain`) is an address list that asks about
+ * addresses it does not name and this is one. `null` otherwise.
  */
 export function unlistedDestination(policy: unknown, op: Record<string, unknown>): string | null {
   const destination = paymentDestination(op);
@@ -32,11 +32,4 @@ export function unlistedDestination(policy: unknown, op: Record<string, unknown>
     return null;
   }
   return addresses.list.some((a) => typeof a === 'string' && listsAddress(a, destination)) ? null : destination;
-}
-
-/** The wallet's policy, read with its key; `null` when it cannot be read. */
-export async function readWalletPolicy(coordinatorUrl: string, apiKey: string): Promise<unknown> {
-  const resp = await fetch(`${coordinatorUrl}/wallet/v1/policy`, { headers: { Authorization: `Bearer ${apiKey}` } }).catch(() => null);
-  if (!resp || !resp.ok) return null;
-  return resp.json().catch(() => null);
 }

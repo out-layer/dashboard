@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { NearConnector } from '@hot-labs/near-connect';
-import { extractTxHashFromError, waitForTransactionOutcome } from '@/lib/near-rpc';
+import { extractTxHashFromError, viewQueryValue, waitForTransactionOutcome } from '@/lib/near-rpc';
 
 export type NetworkType = 'testnet' | 'mainnet';
 
@@ -451,19 +451,7 @@ export function NearWalletProvider({ children }: { children: ReactNode }) {
       }),
     });
 
-    const data = await response.json();
-
-    if (data.error) {
-      throw new Error(data.error.message || 'View method call failed');
-    }
-
-    const resultBytes = data.result?.result;
-    if (!resultBytes || resultBytes.length === 0) {
-      return null;
-    }
-
-    const resultStr = new TextDecoder().decode(new Uint8Array(resultBytes));
-    return JSON.parse(resultStr);
+    return viewQueryValue(await response.json(), params.method);
   }, [config.rpcUrl]);
 
   return (

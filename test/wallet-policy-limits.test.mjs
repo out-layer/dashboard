@@ -142,7 +142,13 @@ test('the summary says what the protected start permits and what is missing from
   );
   assert.deepEqual(limited.cautions, []);
   assert.ok(limited.can.includes('NEAR: up to 5 per day.'));
-  assert.ok(limited.can.includes('USDC: up to 20 per transaction, 100 per day.'));
+  // a token's figure stands beside the minimal units the policy stores for it
+  assert.ok(limited.can.includes('USDC: up to 20 (20000000 minimal units) per transaction, 100 (100000000 minimal units) per day.'));
+  const scaledWrong = summarizePolicy(
+    { ...form, token_limits: [{ token: USDC, per_transaction: '20000000', hourly: '', daily: '', monthly: '' }] },
+    { approval: false, tokenLabel: () => ({ symbol: 'USDC', decimals: 18 }) },
+  );
+  assert.ok(scaledWrong.can.includes('USDC: up to 0.00000000002 (20000000 minimal units) per transaction.'));
 
   const open = summarizePolicy(DEFAULT_POLICY, { approval: false });
   assert.ok(open.cautions.includes('No address list: a leaked key can pay anyone, within the limits.'));

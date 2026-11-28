@@ -258,3 +258,29 @@ export async function sha256(message: string): Promise<string> {
 
   return hashHex;
 }
+
+/**
+ * The value a `call_function` query answered, from the RPC's JSON body.
+ * Throws when the RPC answers an error, when the contract's execution failed
+ * (`result.error`), and when `result.result` is not the bytes of a JSON
+ * value. A view that returns `None` answers the bytes of `null`, read as
+ * `null`.
+ */
+export function viewQueryValue(data: unknown, method: string): unknown {
+  const body = (data ?? {}) as { error?: { message?: unknown }; result?: { error?: unknown; result?: unknown } };
+  if (body.error) {
+    throw new Error(typeof body.error.message === 'string' && body.error.message ? body.error.message : 'View method call failed');
+  }
+  if (body.result?.error !== undefined && body.result?.error !== null) {
+    throw new Error(`The view ${method} failed: ${String(body.result.error)}`);
+  }
+  const bytes = body.result?.result;
+  if (!Array.isArray(bytes) || bytes.length === 0 || !bytes.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) {
+    throw new Error(`The view ${method} answered no value`);
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes)));
+  } catch {
+    throw new Error(`The view ${method} answered a value that is not JSON`);
+  }
+}

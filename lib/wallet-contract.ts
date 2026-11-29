@@ -14,7 +14,7 @@
  * (`custody-core`), in `test/wallet-contract.test.mjs`.
  */
 
-import { type KeyPair, PublicKey } from '@near-js/crypto';
+import { type KeyPair, KeyType, PublicKey } from '@near-js/crypto';
 import { sha256 } from '@noble/hashes/sha256';
 import { keccak_256 } from '@noble/hashes/sha3';
 import {
@@ -131,6 +131,21 @@ export function nep413Hash(message: string, recipient: string, nonce: Uint8Array
   return sha256(concat(u32le(NEP413_TAG), borshString(message), nonce, borshString(recipient), Uint8Array.of(0)));
 }
 
+/**
+ * Whether `signature` (64 bytes) is the Ed25519 key `publicKey`'s (32 bytes)
+ * signature of `message`. Verified in JavaScript, not by the browser's
+ * WebCrypto, which many browsers still in use lack Ed25519 in. A verifier that
+ * throws is a `false`.
+ */
+function ed25519Verifies(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
+  if (publicKey.length !== 32 || signature.length !== 64) return false;
+  try {
+    return new PublicKey({ keyType: KeyType.ED25519, data: publicKey }).verify(message, signature);
+  } catch {
+    return false;
+  }
+}
+
 /** Whether `signature` (64 bytes) is the Ed25519 key `publicKey`'s (32 bytes) NEP-413 signature of the message. */
 export async function verifyNep413(
   publicKey: Uint8Array,
@@ -139,9 +154,8 @@ export async function verifyNep413(
   recipient: string,
   nonce: Uint8Array,
 ): Promise<boolean> {
-  if (publicKey.length !== 32 || signature.length !== 64) return false;
-  const key = await subtle().importKey('raw', publicKey as BufferSource, 'Ed25519', false, ['verify']);
-  return subtle().verify('Ed25519', key, signature as BufferSource, nep413Hash(message, recipient, nonce) as BufferSource);
+  if (nonce.length !== 32) return false;
+  return ed25519Verifies(publicKey, nep413Hash(message, recipient, nonce), signature);
 }
 
 /** PKCS#8 wrapping of a 32-byte Ed25519 seed. */
@@ -224,9 +238,8 @@ export async function verifyTeeKey(rpcUrl: string, daoId: string, owner: string,
   }
   if (key.length !== 32) throw refused("the keystore's key is not an ed25519 key");
   if (typeof signature !== 'string' || !/^[0-9a-f]{128}$/.test(signature)) throw refused('the statement carries no signature');
-  const verifier = await subtle().importKey('raw', key as BufferSource, 'Ed25519', false, ['verify']);
   const statement = utf8.encode(teeKeyStatement(daoId, scope, walletId, tee));
-  if (!(await subtle().verify('Ed25519', verifier, fromHex(signature, 64) as BufferSource, statement as BufferSource))) {
+  if (!ed25519Verifies(key, statement, fromHex(signature, 64))) {
     throw refused(`the keystore's signature does not state it for this wallet under ${daoId}`);
   }
   let approved: unknown;

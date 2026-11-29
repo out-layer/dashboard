@@ -13,7 +13,8 @@ import { implicitAccountOf } from '@/lib/short-account';
 import { getCoordinatorApiUrl } from '@/lib/api';
 import Link from 'next/link';
 import { actionCreators } from '@near-js/transactions';
-import { saveWalletKey, getAllWalletKeys, getWalletKey, removeWalletKey } from '@/lib/wallet-keys';
+import { saveWalletKey, getAllWalletKeys, getWalletKey, removeWalletKey, maskedWalletKey } from '@/lib/wallet-keys';
+import { readChainPolicy } from '@/lib/wallet-policy';
 
 interface WalletPolicy {
   wallet_pubkey: string;
@@ -61,6 +62,8 @@ function WalletManagePage() {
   const [confirming, setConfirming] = useState<{ action: 'freeze' | 'unfreeze' | 'remove'; walletPubkey: string } | null>(null);
   const [keyInput, setKeyInput] = useState('');
   const [revealedKeys, setRevealedKeys] = useState<Set<string>>(new Set());
+  /** The saved entry whose removal is on screen, waiting for the click. */
+  const [forgetting, setForgetting] = useState<string | null>(null);
 
   // Load saved keys on mount
   useEffect(() => {
@@ -79,15 +82,24 @@ function WalletManagePage() {
     searchParams.get('key') ||
     (searchParams.get('wallet') ? getWalletKey(`ed25519:${searchParams.get('wallet')}`) : null);
 
-  // Also save key from URL param if we know the wallet pubkey
+  // The key is kept in this browser only for a wallet whose chain read
+  // stands — no policy, or the connected account's — read through this
+  // page's own RPC, never on the API's word alone.
   useEffect(() => {
     const apiKey = urlKey;
-    if (apiKey && apiKeyWallet) {
-      const pk = `ed25519:${apiKeyWallet.address}`;
+    if (!apiKey || !apiKeyWallet) return;
+    const pk = `ed25519:${apiKeyWallet.address}`;
+    let cancelled = false;
+    (async () => {
+      const onChain = await readChainPolicy({ contractId, walletPubkey: pk, owner: accountId ?? '', viewMethod });
+      if (cancelled || (onChain.status !== 'none' && onChain.status !== 'owned')) return;
       saveWalletKey(pk, apiKey);
       setSavedKeys((prev) => ({ ...prev, [pk]: apiKey }));
-    }
-  }, [apiKeyWallet, urlKey]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiKeyWallet, urlKey, contractId, accountId, viewMethod]);
 
   // Resolve API key from query param → wallet_id
   useEffect(() => {
@@ -285,6 +297,27 @@ function WalletManagePage() {
     return savedKeys[walletPubkey] || urlKey || null;
   };
 
+  /** Remove one entry this browser saved, and nothing else: no network, no chain. */
+  const forgetSaved = (walletPubkey: string) => {
+    removeWalletKey(walletPubkey);
+    setSavedKeys((prev) => {
+      const n = { ...prev };
+      delete n[walletPubkey];
+      return n;
+    });
+    setForgetting(null);
+  };
+
+  const savedInThisBrowser = (
+    <SavedInThisBrowser
+      savedKeys={savedKeys}
+      forgetting={forgetting}
+      onAsk={setForgetting}
+      onForget={forgetSaved}
+      onClose={() => setForgetting(null)}
+    />
+  );
+
   const formatTimestamp = (nanos: number) => {
     return new Date(nanos / 1_000_000).toLocaleString();
   };
@@ -294,6 +327,7 @@ function WalletManagePage() {
  <div className="w-full">
         <PageHeader title="Wallets" />
         <RequireWallet subject="your wallet policies" />
+        {savedInThisBrowser}
       </div>
     );
   }
@@ -589,6 +623,8 @@ function WalletManagePage() {
         </div>
       )}
 
+      {savedInThisBrowser}
+
       {confirming && (
         <ConfirmDialog
           title={
@@ -641,6 +677,72 @@ function WalletManagePage() {
         </ConfirmDialog>
       )}
     </div>
+  );
+}
+
+/**
+ * Every entry this browser saved, as saved: the wallet it was saved under and
+ * the key masked. Nothing here asks the API or the chain; the user picks the
+ * entry to remove.
+ */
+function SavedInThisBrowser({
+  savedKeys,
+  forgetting,
+  onAsk,
+  onForget,
+  onClose,
+}: {
+  savedKeys: Record<string, string>;
+  forgetting: string | null;
+  onAsk: (walletPubkey: string) => void;
+  onForget: (walletPubkey: string) => void;
+  onClose: () => void;
+}) {
+  const entries = Object.entries(savedKeys);
+  if (entries.length === 0) return null;
+  return (
+    <section className="mt-8 max-w-3xl">
+      <h2 className="text-sm font-semibold text-foreground">Keys saved in this browser</h2>
+      <p className="mt-1 text-xs text-muted-foreground">
+        Each entry is a wallet API key this browser keeps under a wallet address, listed as saved, whatever the API or
+        the chain says now. Removing an entry takes the key out of this browser only: the key keeps working wherever
+        else it is held.
+      </p>
+      <ul className="mt-3 divide-y divide-border rounded-lg border border-border bg-card">
+        {entries.map(([walletPubkey, apiKey]) => (
+          <li key={walletPubkey} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0">
+              <p className="break-all font-mono text-xs text-foreground">{walletPubkey.replace(/^ed25519:/, '')}</p>
+              <p className="mt-0.5 font-mono text-xs text-muted-foreground">{maskedWalletKey(apiKey)}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onAsk(walletPubkey)}
+              className="text-xs text-destructive-text hover:opacity-80 cursor-pointer"
+            >
+              Remove from this browser
+            </button>
+          </li>
+        ))}
+      </ul>
+      {forgetting && savedKeys[forgetting] && (
+        <ConfirmDialog
+          title="Remove this key from this browser?"
+          action="Remove from this browser"
+          destructive
+          onConfirm={() => onForget(forgetting)}
+          onClose={onClose}
+        >
+          <p className="break-all font-mono text-xs">{forgetting.replace(/^ed25519:/, '')}</p>
+          <p className="font-mono text-xs">{maskedWalletKey(savedKeys[forgetting])}</p>
+          <ul className="list-disc space-y-1 pl-5">
+            <li>This browser no longer holds the key, and no page here opens the wallet with it.</li>
+            <li>The key itself is not revoked: it keeps working wherever else it is held.</li>
+            <li>Nothing is sent to the API or the chain. Keep a copy of the key if this browser holds the only one.</li>
+          </ul>
+        </ConfirmDialog>
+      )}
+    </section>
   );
 }
 

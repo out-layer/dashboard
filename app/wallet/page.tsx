@@ -425,7 +425,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         const savedFor = walletsSavedForKey(apiKey);
         if (savedFor.some((pubkey) => pubkey !== `ed25519:${info.address}`)) {
           throw new Error(
-            `Do not go on: the API answered the wallet ${info.address} for this key, and this browser saved the key for ${savedFor.map((pubkey) => pubkey.replace(/^ed25519:/, '')).join(', ')}. Nothing is shown and nothing can be stored.`,
+            `Do not go on: the API answered the wallet ${info.address} for this key, and this browser saved the key for ${savedFor.map((pubkey) => pubkey.replace(/^ed25519:/, '')).join(', ')}. Nothing is shown and nothing can be stored. If you know this key now belongs to ${info.address}, remove what this browser saved for it on the Wallets page (/wallet/manage), then open this page again.`,
           );
         }
         const catalog = tokensResp && tokensResp.ok ? policyTokensFromCatalog(await tokensResp.json().catch(() => null)) : null;
@@ -488,8 +488,10 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         }
 
         // A handoff link carries the key in its query. Once this browser holds
-        // it, the address bar names the wallet instead.
-        if (searchParams.get('key')) {
+        // it, the address bar names the wallet instead. It is kept only for a
+        // wallet whose chain read stands: no policy, or the connected
+        // account's.
+        if (searchParams.get('key') && (onChain.status === 'none' || onChain.status === 'owned')) {
           const pubkey = `ed25519:${info.address}`;
           const saved = getWalletKey(pubkey);
           if (!saved) saveWalletKey(pubkey, apiKey, 'handoff link');

@@ -11,7 +11,8 @@ import { AgentChip } from '@/components/ui/agent-chip';
 import { implicitAccountOf } from '@/lib/short-account';
 import { getWalletKey } from '@/lib/wallet-keys';
 import { unlistedDestination, paymentDestination } from '@/lib/approval-address';
-import { readPolicyOnChain } from '@/lib/wallet-policy';
+import { checkPolicyUpdateText, isPolicyUpdate, readPolicyOnChain, type PolicyUpdateText } from '@/lib/wallet-policy';
+import { PolicyUpdateTextView } from '@/components/wallet/PolicyUpdateText';
 import { getVaultNetworkConfig } from '@/lib/vault';
 
 interface ApprovalDetail {
@@ -67,6 +68,8 @@ function ApprovalDetailContent() {
   const [policyFailure, setPolicyFailure] = useState<string | null>(null);
   /** The operation ran on this page's approval: where to go next is the owner's choice. */
   const [executed, setExecuted] = useState(false);
+  /** A policy update's new policy, held to the hash the vote signs; `null` for any other approval. */
+  const [policyText, setPolicyText] = useState<PolicyUpdateText | null>(null);
 
   const loadApproval = useCallback(async () => {
     if (!approvalId) return;
@@ -85,6 +88,17 @@ function ApprovalDetailContent() {
       // Hashed here, on load — not on click, where nothing may be awaited before
       // the wallet opens. See lib/approval-hash.
       const check = await checkOpAgainstHash(data.op_canonical, data.request_hash);
+      // A new policy's text is shown only under the keystore's statement over the hash the vote signs.
+      setPolicyText(
+        check.status === 'match' && isPolicyUpdate(data.request_type, check.op)
+          ? await checkPolicyUpdateText({
+              op: check.op,
+              requestData: data.request_data,
+              daoId: getVaultNetworkConfig(network).keystoreDaoId,
+              viewMethod,
+            })
+          : null,
+      );
       setOpCheck(check);
       setApproval(data);
       // Judged on the operation the hash was tied to, read with the key this browser holds.
@@ -297,38 +311,46 @@ function ApprovalDetailContent() {
               produce below covers request_hash = sha256(canonical_json(op)). */}
  <div className="bg-card border border-border rounded-lg p-6 border border-border">
  <h2 className="text-lg font-semibold text-foreground mb-3">Operation</h2>
-            {approval.request_type === 'wallet_contract' && (
- <p className="text-sm text-foreground mb-3">
-                An operation of the wallet contract{' '}
-                <code className="bg-card-muted px-1 rounded break-all">{String(approval.request_data?.wallet_contract ?? '')}</code>{' '}
-                (on-chain custody), which the agent named{' '}
-                <code className="bg-card-muted px-1 rounded break-all">{String(approval.request_data?.id ?? '')}</code>. The
-                funds move from that account, not from the agent&rsquo;s own. Approving sends nothing by itself: the agent asks
-                for the operation again within 24 hours of this request, the enclave checks the votes and signs its half, and
-                the agent signs last.
-              </p>
-            )}
- <pre className="bg-card-muted rounded p-4 text-sm text-foreground overflow-x-auto">
-              {JSON.stringify(opCheck?.status === 'match' ? opCheck.op : approval.request_data, null, 2)}
-            </pre>
-            {typeof approval.request_data?.amount_out === 'string' && (
- <p className="text-sm text-foreground mt-2">
-                The amount in the operation above is a ceiling, not what will be spent. The request asks to deliver
-                exactly <code className="bg-card-muted px-1 rounded">{approval.request_data.amount_out}</code> of the
-                destination token for no more than that ceiling; what the quote does not need comes back to the
-                wallet. Your signature covers the ceiling, and the spending limit counts it.
-              </p>
-            )}
             {opCheck?.status === 'match' ? (
- <p className="text-xs text-faint-foreground mt-2">
-                Checked in this browser: the request hash is the sha256 of the operation above.
-              </p>
+              <>
+                {approval.request_type === 'wallet_contract' && (
+                  <p className="text-sm text-foreground mb-3">
+                    An operation of the wallet contract{' '}
+                    <code className="bg-card-muted px-1 rounded break-all">{String(approval.request_data?.wallet_contract ?? '')}</code>{' '}
+                    (on-chain custody), which the agent named{' '}
+                    <code className="bg-card-muted px-1 rounded break-all">{String(approval.request_data?.id ?? '')}</code>. The
+                    funds move from that account, not from the agent&rsquo;s own. Approving sends nothing by itself: the agent asks
+                    for the operation again within 24 hours of this request, the enclave checks the votes and signs its half, and
+                    the agent signs last.
+                  </p>
+                )}
+                <pre className="bg-card-muted rounded p-4 text-sm text-foreground overflow-x-auto">{JSON.stringify(opCheck.op, null, 2)}</pre>
+                {policyText && <PolicyUpdateTextView text={policyText} />}
+                {typeof approval.request_data?.amount_out === 'string' && (
+                  <p className="text-sm text-foreground mt-2">
+                    The amount in the operation above is a ceiling, not what will be spent. The request asks to deliver
+                    exactly <code className="bg-card-muted px-1 rounded">{approval.request_data.amount_out}</code> of the
+                    destination token for no more than that ceiling; what the quote does not need comes back to the
+                    wallet. Your signature covers the ceiling, and the spending limit counts it.
+                  </p>
+                )}
+                <p className="text-xs text-faint-foreground mt-2">
+                  Checked in this browser: the request hash is the sha256 of the operation above.
+                </p>
+              </>
             ) : (
- <p className="text-sm text-destructive-text mt-2">
-                {opCheck?.status === 'mismatch'
-                  ? 'Do not approve: the hash you would sign is NOT the hash of the operation the server describes. Showing the request data.'
-                  : 'This request carries no canonical operation to check the hash against, so it cannot be approved from this page. Showing the request data.'}
-              </p>
+              // A refused request shows nothing it carries: only why, and which request it is.
+              <>
+                <p className="text-sm text-destructive-text">
+                  {opCheck?.status === 'mismatch'
+                    ? 'Do not approve: the hash you would sign is NOT the hash of the operation the server describes. Nothing the request carries is shown.'
+                    : 'Do not approve: this request carries no canonical operation to check the hash against, so it cannot be approved from this page. Nothing the request carries is shown.'}
+                </p>
+                <p className="text-xs text-faint-foreground mt-2">
+                  Request <code className="bg-card-muted px-1 rounded break-all">{approval.id}</code>, type{' '}
+                  <code className="bg-card-muted px-1 rounded break-all">{approval.request_type}</code>
+                </p>
+              </>
             )}
           </div>
 

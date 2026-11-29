@@ -1220,11 +1220,21 @@ export const POLICY_STATEMENT_TAG = 'OUTLAYER_WALLET_POLICY/V1';
  * What the keystore signs about a policy: that the ciphertext whose SHA-256
  * is `blobSha256` encrypts exactly the bytes whose SHA-256 is `policySha256`
  * (both in hex), as the policy of the wallet the contract stores as
- * `walletPubkey` (`ed25519:<hex>`), said by a keystore of the DAO `dao`. One
- * field per line, joined by `\n`, with no newline at the end.
+ * `walletPubkey` (`ed25519:<hex>`), said by a keystore of the DAO `dao`; and
+ * that `policyHash` is the hash a locked policy's approvers vote on for those
+ * bytes (`policy_hash` of the `policy_update` operation: SHA-256 of the
+ * policy's canonical JSON, computed by the keystore). One field per line,
+ * joined by `\n`, with no newline at the end.
  */
-export function policyStatement(dao: string, walletPubkey: string, blobSha256: string, policySha256: string): string {
-  return [POLICY_STATEMENT_TAG, `dao:${dao}`, `wallet:${walletPubkey}`, `blob:${blobSha256}`, `policy:${policySha256}`].join('\n');
+export function policyStatement(dao: string, walletPubkey: string, blobSha256: string, policySha256: string, policyHash: string): string {
+  return [
+    POLICY_STATEMENT_TAG,
+    `dao:${dao}`,
+    `wallet:${walletPubkey}`,
+    `blob:${blobSha256}`,
+    `policy:${policySha256}`,
+    `vote:${policyHash}`,
+  ].join('\n');
 }
 
 /** What the API carries with a policy's ciphertext. */
@@ -1235,6 +1245,8 @@ export interface PolicyStatementAnswer {
   keystore_public_key: string;
   /** Its Ed25519 signature over {@link policyStatement}, in hex. */
   policy_statement_signature: string;
+  /** The statement's `vote` line: the hash a locked policy's approvers vote on for this plaintext. */
+  policy_hash: string;
 }
 
 /** What {@link verifyPolicyStatement} holds an answer to: the page's own values. */
@@ -1247,19 +1259,37 @@ export interface PolicyStatementExpectation {
   encryptedData: string;
   /** A view call through the page's own RPC. */
   viewMethod: ViewMethod;
+  /**
+   * The vote hash the statement must name: an approver's, the `policy_hash`
+   * of the operation they sign. Without it, the answer's own `policy_hash`
+   * is put in the text, and holds only if the keystore signed it.
+   */
+  policyHash?: string;
+}
+
+/** A statement that does not hold, and `why`. */
+export class PolicyStatementRefused extends Error {
+  readonly why: string;
+  constructor(why: string) {
+    super(`Do not go on: this policy is not one OutLayer's keystore stated (${why}). Nothing was sent.`);
+    this.why = why;
+  }
 }
 
 /**
  * The plaintext of `expected.encryptedData`, once an approved keystore of
- * `expected.daoId` stated that this ciphertext encrypts it for this wallet;
+ * `expected.daoId` stated that this ciphertext encrypts it for this wallet,
+ * with the vote hash `expected.policyHash` (or the answer's `policy_hash`);
  * throws with the reason otherwise.
  */
 export async function verifyPolicyStatement(answer: unknown, expected: PolicyStatementExpectation): Promise<string> {
-  const { policy_json: plaintext, keystore_public_key: keystore, policy_statement_signature: signature } = (answer ?? {}) as Partial<
-    Record<keyof PolicyStatementAnswer, unknown>
-  >;
-  const refused = (why: string) =>
-    new Error(`Do not go on: this policy is not one OutLayer's keystore stated (${why}). Nothing was sent.`);
+  const {
+    policy_json: plaintext,
+    keystore_public_key: keystore,
+    policy_statement_signature: signature,
+    policy_hash: stated,
+  } = (answer ?? {}) as Partial<Record<keyof PolicyStatementAnswer, unknown>>;
+  const refused = (why: string) => new PolicyStatementRefused(why);
   if (!/^ed25519:[0-9a-f]{64}$/.test(expected.walletPubkey)) throw refused("the wallet's key is not `ed25519:<hex>`");
   let blob: Uint8Array;
   try {
@@ -1272,24 +1302,34 @@ export async function verifyPolicyStatement(answer: unknown, expected: PolicySta
   for (const byte of blob) respelled += String.fromCharCode(byte);
   if (blob.length === 0 || btoa(respelled) !== expected.encryptedData) throw refused('the encrypted policy is not plain base64');
   if (typeof plaintext !== 'string') throw refused('it came without its plaintext');
-  let key: Uint8Array;
+  let key: PublicKey;
   try {
     if (typeof keystore !== 'string' || !keystore.startsWith('ed25519:')) throw new Error();
-    key = PublicKey.fromString(keystore).data;
+    key = PublicKey.fromString(keystore);
   } catch {
     throw refused("the keystore's key is not an ed25519 key");
   }
-  if (key.length !== 32) throw refused("the keystore's key is not an ed25519 key");
+  if (key.data.length !== 32) throw refused("the keystore's key is not an ed25519 key");
   if (typeof signature !== 'string' || !/^[0-9a-f]{128}$/.test(signature)) throw refused('the statement carries no signature');
   const signatureBytes = Uint8Array.from(signature.match(/../g)!, (pair) => Number.parseInt(pair, 16));
+  const vote = expected.policyHash ?? stated;
+  if (typeof vote !== 'string' || !/^[0-9a-f]{64}$/.test(vote)) throw refused('the statement names no vote hash');
 
   const statement = new TextEncoder().encode(
-    policyStatement(expected.daoId, expected.walletPubkey, HEX(sha256(blob)), HEX(sha256(new TextEncoder().encode(plaintext)))),
+    policyStatement(expected.daoId, expected.walletPubkey, HEX(sha256(blob)), HEX(sha256(new TextEncoder().encode(plaintext))), vote),
   );
-  const subtle = globalThis.crypto.subtle;
-  const verifier = await subtle.importKey('raw', key as BufferSource, 'Ed25519', false, ['verify']);
-  if (!(await subtle.verify('Ed25519', verifier, signatureBytes as BufferSource, statement as BufferSource))) {
-    throw refused(`the keystore's signature does not state this plaintext for this ciphertext and this wallet under ${expected.daoId}`);
+  // Verified in JavaScript, not by the browser's WebCrypto, which many browsers
+  // still in use lack Ed25519 in. A verifier that throws is a refusal.
+  let holds = false;
+  try {
+    holds = key.verify(statement, signatureBytes);
+  } catch {
+    holds = false;
+  }
+  if (!holds) {
+    throw refused(
+      `the keystore's signature does not state this plaintext for this ciphertext, this wallet and this vote hash under ${expected.daoId}`,
+    );
   }
   let approved: unknown;
   try {
@@ -1299,6 +1339,76 @@ export async function verifyPolicyStatement(answer: unknown, expected: PolicySta
   }
   if (approved !== true) throw refused(`${keystore} is not a keystore ${expected.daoId} approved`);
   return plaintext;
+}
+
+/**
+ * What an approver of a change to a locked policy is shown of the new policy:
+ *
+ * - `verified`: `policyJson`, the new policy's text, which an approved
+ *   keystore stated is the plaintext of the request's ciphertext for the
+ *   wallet in the operation, with `policyHash`, the hash in the vote;
+ * - `unchecked`: the text is not shown, for `reason`; `policyHash` is the
+ *   hash the vote signs, when the operation names one.
+ */
+export type PolicyUpdateText =
+  | { status: 'verified'; policyJson: string; policyHash: string }
+  | { status: 'unchecked'; policyHash: string | null; reason: string };
+
+/**
+ * Whether an approval is a change to a locked policy: by the type the request
+ * names, or by the kind of the operation its hash was tied to. Either is
+ * enough to show nothing of the request's own copy of the policy.
+ */
+export function isPolicyUpdate(requestType: unknown, op: Record<string, unknown> | null): boolean {
+  return requestType === 'policy_update' || op?.kind === 'policy_update';
+}
+
+/**
+ * The new policy of a `policy_update` approval, held to the vote: `op` is the
+ * operation the approver signs (the parse of the `op_canonical` this page
+ * matched to `request_hash`), and the request is taken for nothing but the
+ * bytes to check. The text is shown only when the request carries the
+ * keystore's statement, the text has one reading, and the statement built
+ * here — from the page's own DAO, the operation's wallet, the SHA-256 of the
+ * request's ciphertext and of this text, and the operation's `policy_hash` —
+ * verifies under a key the DAO approves, through the page's own RPC. Anything
+ * else is `unchecked`: the vote on the hash stays the approver's to cast.
+ */
+export async function checkPolicyUpdateText(params: {
+  op: Record<string, unknown>;
+  requestData: unknown;
+  daoId: string;
+  viewMethod: ViewMethod;
+}): Promise<PolicyUpdateText> {
+  const { op, daoId, viewMethod } = params;
+  const policyHash = typeof op.policy_hash === 'string' && /^[0-9a-f]{64}$/.test(op.policy_hash) ? op.policy_hash : null;
+  const unchecked = (reason: string): PolicyUpdateText => ({ status: 'unchecked', policyHash, reason });
+  if (op.kind !== 'policy_update') return unchecked('the operation you sign is not a policy update');
+  if (!policyHash) return unchecked('the operation names no policy hash');
+  if (typeof op.wallet_pubkey !== 'string') return unchecked('the operation names no wallet');
+  const request = asObject(params.requestData) ?? {};
+  const { policy_json: policyJson, encrypted_data: encryptedData, keystore_public_key, policy_statement_signature } = request;
+  if (typeof encryptedData !== 'string' || typeof policyJson !== 'string' || keystore_public_key === undefined || policy_statement_signature === undefined) {
+    return unchecked("the request does not carry the keystore's statement over the new policy");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(policyJson);
+  } catch {
+    return unchecked('the text is not JSON');
+  }
+  if (JSON.stringify(parsed) !== policyJson) return unchecked('the text can be read more than one way');
+  try {
+    await verifyPolicyStatement(
+      { policy_json: policyJson, keystore_public_key, policy_statement_signature },
+      { daoId, walletPubkey: op.wallet_pubkey, encryptedData, viewMethod, policyHash },
+    );
+  } catch (e) {
+    return unchecked(
+      e instanceof PolicyStatementRefused ? e.why : `${daoId} could not be read (${e instanceof Error ? e.message : String(e)}); reload the page`,
+    );
+  }
+  return { status: 'verified', policyJson, policyHash };
 }
 
 /** The members of a policy `encrypt-policy` takes from its request. */
@@ -1586,6 +1696,10 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
   } catch {
     throw new Error('Invalid JSON in policy editor');
   }
+  if (!asObject(policyData)) throw new Error('The policy is not a JSON object: nothing was sent.');
+  // A member the API does not store is refused before the API is asked to
+  // encrypt anything.
+  storedPolicyDocument(policyData);
 
   const refundProblems = refundAddressesProblems(policyData.refund_addresses);
   if (refundProblems.length > 0) {
@@ -1606,6 +1720,8 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
   if (typeof encryptedData !== 'string') throw new Error('Policy encryption answered no ciphertext. Nothing was sent.');
   const plaintext = await verifyPolicyStatement(encrypted, { daoId: keystoreDaoId, walletPubkey, encryptedData, viewMethod });
   assertPolicyIsTheOneBuilt(plaintext, policyData);
+  // Inside the statement that verified: the hash approvers vote on for this plaintext.
+  const policyHash = String(encrypted.policy_hash);
 
   const signResp = await fetch(`${coordinatorUrl}/wallet/v1/sign-policy`, {
     method: 'POST',
@@ -1617,6 +1733,12 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
     throw new Error(signErr.message || `Policy signing failed (HTTP ${signResp.status})`);
   }
   const signed = await signResp.json();
+  // What sign-policy hashed is the plaintext the keystore stated.
+  const assertStatedHash = (hashed: unknown) => {
+    if (hashed !== policyHash) {
+      throw new Error('Do not go on: the API hashed another policy than the one the keystore stated for this ciphertext. Nothing was stored.');
+    }
+  };
 
   // A locked policy: the approvers of the policy being replaced decide, and
   // nothing goes on chain until they have. The lock is the chain's: an answer
@@ -1630,6 +1752,7 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
           'The API and the chain disagree: nothing was stored. Reload the page.',
       );
     }
+    assertStatedHash(signed.request_data?.policy_hash);
     return {
       pending: true,
       approvalId: String(signed.approval_id),
@@ -1641,6 +1764,7 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
     };
   }
 
+  assertStatedHash(signed.policy_hash);
   if (`ed25519:${signed.public_key_hex}` !== walletPubkey) {
     throw new Error('Do not go on: the signature is for another wallet than the one on this page. Nothing was sent.');
   }

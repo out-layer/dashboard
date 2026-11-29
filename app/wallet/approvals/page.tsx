@@ -20,7 +20,8 @@ import { checkOpAgainstHash, type OpCheck } from '@/lib/approval-hash';
 import Link from 'next/link';
 import { findKeyForWallets, getWalletKey } from '@/lib/wallet-keys';
 import { paymentDestination, unlistedDestination } from '@/lib/approval-address';
-import { readPolicyOnChain } from '@/lib/wallet-policy';
+import { checkPolicyUpdateText, isPolicyUpdate, readPolicyOnChain, type PolicyUpdateText } from '@/lib/wallet-policy';
+import { PolicyUpdateTextView } from '@/components/wallet/PolicyUpdateText';
 import { getVaultNetworkConfig } from '@/lib/vault';
 
 interface PendingApproval {
@@ -43,6 +44,8 @@ interface PendingApproval {
   new_address?: string | null;
   /** Why the wallet's policy judges nothing here: it did not verify, or could not be read. */
   policy_failure?: string | null;
+  /** A policy update's new policy, held to the hash the vote signs (see lib/wallet-policy). */
+  policy_text?: PolicyUpdateText | null;
 }
 
 /** How often the page asks again, and what the countdown counts. */
@@ -154,7 +157,17 @@ function WalletApprovalsContent() {
               const policy_failure = read instanceof Error ? read.message : null;
               const new_address =
                 op_check.status === 'match' && read && !(read instanceof Error) ? unlistedDestination(read, op_check.op) : null;
-              return { ...pa, wallet_pubkey: pubkey, op_check, new_address, policy_failure };
+              // A new policy's text is shown only under the keystore's statement over the hash the vote signs.
+              const policy_text =
+                op_check.status === 'match' && isPolicyUpdate(pa.request_type, op_check.op)
+                  ? await checkPolicyUpdateText({
+                      op: op_check.op,
+                      requestData: pa.request_data,
+                      daoId: getVaultNetworkConfig(network).keystoreDaoId,
+                      viewMethod: viewMethodRef.current,
+                    })
+                  : null;
+              return { ...pa, wallet_pubkey: pubkey, op_check, new_address, policy_failure, policy_text };
             }),
           );
         } catch (e) {
@@ -552,26 +565,32 @@ function WalletApprovalsContent() {
                         language="json"
                         filename={`${approval.request_type} — the operation you sign`}
                       />
- <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-faint-foreground">
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-faint-foreground">
                         Signed hash: <HashChip value={approval.request_hash} trim={10} />
- <span>— checked in this browser: it is the sha256 of the operation above. Your NEP-413 approval signs this exact hash.</span>
+                        <span>— checked in this browser: it is the sha256 of the operation above. Your NEP-413 approval signs this exact hash.</span>
                       </div>
+                      {approval.policy_text ? (
+                        <PolicyUpdateTextView text={approval.policy_text} />
+                      ) : (
+                        <div className="mt-3">
+                          <CodeBlock
+                            code={JSON.stringify(approval.request_data, null, 2)}
+                            language="json"
+                            filename={`${approval.request_type} — as it was requested`}
+                          />
+                        </div>
+                      )}
                     </>
                   ) : (
- <p className="text-sm text-destructive-text">
+                    // A refused request shows nothing it carries: only why, and which request it is.
+                    <p className="text-sm text-destructive-text">
                       {approval.op_check?.status === 'mismatch'
-                        ? 'Do not approve: the hash you would sign is NOT the hash of the operation the server describes.'
-                        : 'This request carries no canonical operation to check the hash against, so it cannot be approved from this page.'}
-                      {' '}Signed hash: <HashChip value={approval.request_hash} trim={10} />
+                        ? 'Do not approve: the hash you would sign is NOT the hash of the operation the server describes. Nothing the request carries is shown.'
+                        : 'Do not approve: this request carries no canonical operation to check the hash against, so it cannot be approved from this page. Nothing the request carries is shown.'}
+                      {' '}Request <code className="font-mono text-xs break-all">{approval.id}</code>, type{' '}
+                      <code className="font-mono text-xs">{approval.request_type}</code>.
                     </p>
                   )}
- <div className="mt-3">
-                    <CodeBlock
-                      code={JSON.stringify(approval.request_data, null, 2)}
-                      language="json"
-                      filename={`${approval.request_type} — as it was requested`}
-                    />
-                  </div>
                 </div>
 
                 {/* Action buttons */}

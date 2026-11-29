@@ -15,10 +15,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { sha256 } from '@noble/hashes/sha256';
+import { checkOpAgainstHash } from '../lib/approval-hash.ts';
 import {
   POLICY_STATEMENT_TAG,
   PolicyLockDisagreement,
   assertPolicyIsTheOneBuilt,
+  checkPolicyUpdateText,
+  isPolicyUpdate,
   policyStatement,
   prepareApprovedPolicy,
   preparePolicyWrite,
@@ -34,6 +37,7 @@ const stated = {
   policy_json: vector.policy_json,
   keystore_public_key: vector.public_key,
   policy_statement_signature: vector.signature,
+  policy_hash: vector.policy_hash,
 };
 
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
@@ -41,13 +45,23 @@ const bytesOfHex = (text) => Uint8Array.from(text.match(/../g), (pair) => Number
 const base64 = (bytes) => btoa(String.fromCharCode(...bytes));
 const unbase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
+/** The keystore's vote hash of a policy: SHA-256 of its JSON with every object's keys sorted, compact (test-only). */
+const canonical = (value) =>
+  Array.isArray(value)
+    ? value.map(canonical)
+    : value && typeof value === 'object'
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
+      : value;
+const voteHash = (policyJson) => hex(sha256(new TextEncoder().encode(JSON.stringify(canonical(JSON.parse(policyJson))))));
+
 /** The keystore of the vector (a test-only key): its statement for a ciphertext and a plaintext. */
 async function keystoreStates(encryptedBase64, policyJson, { wallet = vector.wallet, dao = vector.dao } = {}) {
   const pkcs8 = bytesOfHex(`302e020100300506032b657004220420${vector.secret_seed}`);
   const key = await globalThis.crypto.subtle.importKey('pkcs8', pkcs8, 'Ed25519', false, ['sign']);
-  const text = policyStatement(dao, wallet, hex(sha256(unbase64(encryptedBase64))), hex(sha256(new TextEncoder().encode(policyJson))));
+  const vote = voteHash(policyJson);
+  const text = policyStatement(dao, wallet, hex(sha256(unbase64(encryptedBase64))), hex(sha256(new TextEncoder().encode(policyJson))), vote);
   const signature = await globalThis.crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(text));
-  return { policy_json: policyJson, keystore_public_key: vector.public_key, policy_statement_signature: hex(new Uint8Array(signature)) };
+  return { policy_json: policyJson, keystore_public_key: vector.public_key, policy_statement_signature: hex(new Uint8Array(signature)), policy_hash: vote };
 }
 
 /** The page's own view calls: the DAO answers `approved`, the contract answers `policy`; what was asked is recorded. */
@@ -74,14 +88,19 @@ const expectation = (viewMethod, over = {}) => ({
 test("the keystore's statement over a policy is the keystore's text", () => {
   assert.equal(hex(sha256(unbase64(vector.encrypted_base64))), vector.blob_sha256);
   assert.equal(hex(sha256(new TextEncoder().encode(vector.policy_json))), vector.policy_sha256);
-  assert.equal(policyStatement(vector.dao, vector.wallet, vector.blob_sha256, vector.policy_sha256), vector.statement);
+  assert.equal(voteHash(vector.policy_json), vector.policy_hash);
+  assert.equal(policyStatement(vector.dao, vector.wallet, vector.blob_sha256, vector.policy_sha256, vector.policy_hash), vector.statement);
   assert.ok(vector.statement.startsWith(`${POLICY_STATEMENT_TAG}\n`) && !vector.statement.endsWith('\n'));
+  assert.ok(vector.statement.endsWith(`\nvote:${vector.policy_hash}`));
 });
 
 test("a policy's plaintext is used once the keystore's signature holds and the DAO approves the keystore", async () => {
   const { asked, viewMethod } = chain();
   assert.equal(await verifyPolicyStatement(stated, expectation(viewMethod)), vector.policy_json);
   assert.deepEqual(asked, [{ contractId: vector.dao, method: 'is_keystore_approved', args: { public_key: vector.public_key } }]);
+  // held to the caller's own vote hash, the answer's is not needed
+  const { policy_hash: _, ...withoutVote } = stated;
+  assert.equal(await verifyPolicyStatement(withoutVote, expectation(chain().viewMethod, { policyHash: vector.policy_hash })), vector.policy_json);
 });
 
 test('a policy is refused when the statement is not of this ciphertext, plaintext, wallet and DAO', async () => {
@@ -102,6 +121,10 @@ test('a policy is refused when the statement is not of this ciphertext, plaintex
     ['no plaintext', { ...stated, policy_json: undefined }, {}],
     ['a plaintext that is not text', { ...stated, policy_json: JSON.parse(vector.policy_json) }, {}],
     ['no statement', { policy_json: vector.policy_json }, {}],
+    ['another vote hash', { ...stated, policy_hash: '00'.repeat(32) }, {}],
+    ['no vote hash', { ...stated, policy_hash: undefined }, {}],
+    ['a vote hash in capitals', { ...stated, policy_hash: vector.policy_hash.toUpperCase() }, {}],
+    ['held to another vote hash', stated, { policyHash: 'ab'.repeat(32) }],
     ['no answer', null, {}],
     // the same bytes in a base64 the contract would be given differently
     ['a ciphertext without its padding', stated, { encryptedData: base64(blob.slice(0, -2)).replace(/=+$/, '') }],
@@ -114,6 +137,52 @@ test('a policy is refused when the statement is not of this ciphertext, plaintex
     await assert.rejects(verifyPolicyStatement(answer, expectation(viewMethod, over)), /Do not go on/, name);
     assert.equal(asked.length, 0, `${name}: the DAO is read only for a signature that holds`);
   }
+});
+
+
+/** Run `run` in a browser whose WebCrypto has no Ed25519: importing or verifying with it throws. */
+async function withoutWebCryptoEd25519(run) {
+  const subtle = globalThis.crypto.subtle;
+  const named = (algorithm) => (typeof algorithm === 'string' ? algorithm : algorithm?.name);
+  const refuse = (method) => {
+    const original = subtle[method];
+    subtle[method] = function (...args) {
+      const algorithm = method === 'importKey' ? args[2] : args[0];
+      if (named(algorithm) === 'Ed25519') return Promise.reject(new DOMException('Unrecognized name.', 'NotSupportedError'));
+      return original.apply(this, args);
+    };
+    return () => delete subtle[method];
+  };
+  const restore = [refuse('importKey'), refuse('verify')];
+  try {
+    return await run();
+  } finally {
+    for (const undo of restore) undo();
+  }
+}
+
+test("a policy statement is verified without the browser's WebCrypto Ed25519, and a changed byte is refused", async () => {
+  await withoutWebCryptoEd25519(async () => {
+    assert.equal(await verifyPolicyStatement(stated, expectation(chain().viewMethod)), vector.policy_json);
+    const signature = bytesOfHex(vector.signature);
+    for (const at of [0, 31, 32, 63]) {
+      const changed = Uint8Array.from(signature);
+      changed[at] ^= 1;
+      const { asked, viewMethod } = chain();
+      await assert.rejects(
+        verifyPolicyStatement({ ...stated, policy_statement_signature: hex(changed) }, expectation(viewMethod)),
+        /Do not go on: .*the keystore's signature does not state/,
+        `byte ${at}`,
+      );
+      assert.equal(asked.length, 0, `byte ${at}: the DAO is read only for a signature that holds`);
+    }
+    // a signature no curve point stands for is a refusal, not a crash
+    const { viewMethod } = chain();
+    await assert.rejects(
+      verifyPolicyStatement({ ...stated, policy_statement_signature: 'ff'.repeat(64) }, expectation(viewMethod)),
+      /Do not go on/,
+    );
+  });
 });
 
 test('a policy is refused for a keystore the DAO does not approve, or a DAO that cannot be read', async () => {
@@ -243,7 +312,14 @@ async function withFetch(fetch, run) {
   }
 }
 
-const signedAnswer = { signature_hex: 'ee'.repeat(64), public_key_hex: WALLET_HEX, version: 1, locked: false, valid_until: 2_000_000_000 };
+const signedAnswer = {
+  signature_hex: 'ee'.repeat(64),
+  public_key_hex: WALLET_HEX,
+  version: 1,
+  locked: false,
+  valid_until: 2_000_000_000,
+  policy_hash: voteHash(documentOf(built)),
+};
 
 const NO_POLICY = { status: 'none' };
 const LOCKED = { status: 'owned', encryptedData: OTHER_CIPHERTEXT, locked: true };
@@ -281,6 +357,20 @@ test('a write is prepared with the ciphertext the keystore stated for the policy
   assert.equal(views[0].method, 'is_keystore_approved');
 });
 
+test('a document with a member the API does not store, or no object at all, is refused before encrypt-policy is asked', async () => {
+  const documents = [
+    ['a member a policy does not hold', { ...built, frozen: true }, /names `frozen` at its top level, which a policy does not hold: nothing was sent/],
+    ['a wallet id of its own', { ...built, wallet_id: 'another-wallet' }, /names `wallet_id` at its top level/],
+    ['an array', [built], /not a JSON object: nothing was sent/],
+    ['null', null, /not a JSON object: nothing was sent/],
+  ];
+  for (const [name, policy, why] of documents) {
+    const { asked, fetch } = api({ '/wallet/v1/encrypt-policy': { encrypted_base64: CIPHERTEXT }, '/wallet/v1/sign-policy': signedAnswer });
+    await assert.rejects(withFetch(fetch, () => prepare(chain().viewMethod, policy)), why, name);
+    assert.deepEqual(asked, [], `${name}: the API was asked`);
+  }
+});
+
 test('a write is refused, with nothing asked to be signed, when the API answers another policy', async () => {
   const widened = { ...built, rules: { ...built.rules, limits: { daily: { native: '9'.repeat(30) } } } };
   const cases = [
@@ -313,7 +403,7 @@ test('a write is refused, with nothing asked to be signed, when the API answers 
 
 test('a change its approvers released is taken only with the ciphertext that was verified when it was filed', async () => {
   const honest = { encrypted_base64: CIPHERTEXT, ...(await keystoreStates(CIPHERTEXT, documentOf(built))) };
-  const pending = { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2 };
+  const pending = { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: voteHash(documentOf(built)) } };
   const filing = api({ '/wallet/v1/encrypt-policy': honest, '/wallet/v1/sign-policy': pending });
   const filed = await withFetch(filing.fetch, () => prepare(chain().viewMethod, built, LOCKED));
   // the filed change carries the plaintext the keystore stated: the page shows it as what will be stored
@@ -357,7 +447,7 @@ test('a change its approvers released is taken only with the ciphertext that was
 
 test('a change that waits for approvers is refused unless the chain holds the policy locked', async () => {
   const honest = { encrypted_base64: CIPHERTEXT, ...(await keystoreStates(CIPHERTEXT, documentOf(built))) };
-  const pending = { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2 };
+  const pending = { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: voteHash(documentOf(built)) } };
   for (const [name, chainRead, held] of [
     ['no policy on chain', NO_POLICY, /holds no policy for this wallet/],
     ['a policy that is not locked', UNLOCKED, /holds a policy that is not locked/],
@@ -502,6 +592,33 @@ test('the ciphertext is verified while the write is prepared, and the click open
   assert.ok(!/\bawait\b/.test(handleStore.replace(/await storePreparedPolicy\(\{[\s\S]*$/, '')), 'an await precedes the wallet in handleStore');
 });
 
+test('the members of the document are checked before encrypt-policy is asked, and the plaintext after', () => {
+  const prepareBody = body(LIB, 'export async function preparePolicyWrite(', '\n}\n');
+  const [checkAt, encryptAt, builtAt] = ['storedPolicyDocument(policyData);', '/wallet/v1/encrypt-policy', 'assertPolicyIsTheOneBuilt(plaintext, policyData)'].map((step) =>
+    prepareBody.indexOf(step),
+  );
+  assert.ok(checkAt >= 0 && checkAt < encryptAt && encryptAt < builtAt, 'the members, then encrypt-policy, then the plaintext');
+});
+
+test('a handoff link keeps its key only for a wallet whose chain read stands', () => {
+  const load = body(WALLET_PAGE, '// A run starts from nothing', '\n    return () => {');
+  const keep = load.indexOf("if (searchParams.get('key') && (onChain.status === 'none' || onChain.status === 'owned')) {");
+  assert.ok(keep > 0, 'the handoff key is kept without the chain read standing');
+  assert.ok(load.indexOf('await readChainPolicy({') < keep, 'the key is kept before the chain is read');
+  assert.equal([...load.matchAll(/saveWalletKey\(/g)].length, 1);
+  assert.ok(load.indexOf('saveWalletKey(') > keep, 'the key is saved outside the check');
+});
+
+test('a key this browser saved for another wallet is refused, and the refusal points to the Wallets page', () => {
+  assert.ok(!/savedForOther|forgetKey|Forget this key/.test(WALLET_PAGE), 'the refusal still offers to forget the key');
+  const load = body(WALLET_PAGE, '// A run starts from nothing', '\n    return () => {');
+  const refused = body(load, 'if (savedFor.some(', '\n        }\n');
+  assert.ok(refused.includes('Nothing is shown and nothing can be stored.'));
+  assert.ok(refused.includes('on the Wallets page (/wallet/manage)'), 'the refusal does not say where the saved entry is removed');
+  const refusal = body(WALLET_PAGE, '  if (!walletInfo) {', '\n  if (chainBlock) {');
+  assert.ok(!/<button|onClick/.test(refusal), 'the refusal carries an action');
+});
+
 test('the pages show a stored policy only as the chain holds it', () => {
   for (const path of ['../app/wallet/page.tsx', '../app/wallet/approvals/page.tsx', '../app/wallet/approvals/[id]/page.tsx', '../lib/approval-address.ts']) {
     const source = readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -543,4 +660,201 @@ test('a stored policy whose plaintext does not verify shows its reason and no fo
   const load = body(WALLET_PAGE, '// A run starts from nothing', 'wallet/v1/address');
   assert.ok(load.includes('setPolicyUnread(null);'), 'a load run keeps the last run\'s unread reason');
   assert.ok(load.includes('setChainBlock(null);'), 'a load run keeps the last run\'s reason');
+});
+
+test('a write is refused when sign-policy hashed another policy than the keystore stated', async () => {
+  const honest = { encrypted_base64: CIPHERTEXT, ...(await keystoreStates(CIPHERTEXT, documentOf(built))) };
+  const other = 'ab'.repeat(32);
+  for (const [name, answer, chainRead] of [
+    ['a signature over another hash', { ...signedAnswer, policy_hash: other }, NO_POLICY],
+    ['a signature naming no hash', { ...signedAnswer, policy_hash: undefined }, NO_POLICY],
+    ['a wait over another hash', { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: other } }, LOCKED],
+    ['a wait naming no hash', { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2 }, LOCKED],
+  ]) {
+    const { fetch } = api({ '/wallet/v1/encrypt-policy': honest, '/wallet/v1/sign-policy': answer });
+    await assert.rejects(withFetch(fetch, () => prepare(chain().viewMethod, built, chainRead)), /hashed another policy than the one the keystore stated/, name);
+  }
+});
+
+// ── An approver sees a new policy's text only under the vote's hash ──────────
+
+/** The operation an approver signs for a change to the vector's policy. */
+const opFor = (over = {}) => ({
+  kind: 'policy_update',
+  wallet_pubkey: vector.wallet,
+  policy_hash: vector.policy_hash,
+  version: 4,
+  locked: false,
+  caller: 'alice.testnet',
+  ...over,
+});
+/** The request as the coordinator files it: the keystore's bytes and statement, and its own copy of the policy. */
+const requestFor = (over = {}) => ({
+  policy: JSON.parse(vector.policy_json),
+  policy_hash: vector.policy_hash,
+  version: 4,
+  locked: false,
+  caller: 'alice.testnet',
+  wallet_pubkey: vector.wallet,
+  encrypted_data: vector.encrypted_base64,
+  policy_json: vector.policy_json,
+  keystore_public_key: vector.public_key,
+  policy_statement_signature: vector.signature,
+  ...over,
+});
+const checkText = (op, requestData, viewMethod = chain().viewMethod) =>
+  checkPolicyUpdateText({ op, requestData, daoId: vector.dao, viewMethod });
+
+test("an approver is shown the new policy's text when the keystore states it for the hash the vote signs", async () => {
+  assert.equal(JSON.stringify(JSON.parse(vector.policy_json)), vector.policy_json, 'the vector has one reading');
+  const { asked, viewMethod } = chain();
+  assert.deepEqual(await checkText(opFor(), requestFor(), viewMethod), {
+    status: 'verified',
+    policyJson: vector.policy_json,
+    policyHash: vector.policy_hash,
+  });
+  assert.deepEqual(asked, [{ contractId: vector.dao, method: 'is_keystore_approved', args: { public_key: vector.public_key } }]);
+});
+
+test("an approver is shown no text, only the hash, when anything about the new policy does not check out", async () => {
+  // the attack a lock exists for: a benign policy, truly stated, beside a vote for another hash
+  const benign = documentOf(built);
+  const benignStated = await keystoreStates(vector.encrypted_base64, benign);
+  const malicious = 'ab'.repeat(32);
+  const flipped = unbase64(vector.encrypted_base64);
+  flipped[0] ^= 1;
+  const spaced = await keystoreStates(vector.encrypted_base64, `${benign} `);
+  const cases = [
+    ['a benign policy truly stated, a vote for another hash', opFor({ policy_hash: malicious }), requestFor({ ...benignStated, policy_hash: benignStated.policy_hash })],
+    ['the vector, a vote for another hash', opFor({ policy_hash: malicious }), requestFor()],
+    ['another ciphertext', opFor(), requestFor({ encrypted_data: base64(flipped) })],
+    ['another wallet', opFor({ wallet_pubkey: `ed25519:${'cd'.repeat(32)}` }), requestFor()],
+    ['another plaintext under the statement', opFor(), requestFor({ policy_json: vector.policy_json.replace('alice.testnet', 'mallory.testnet') })],
+    ['no plaintext', opFor(), requestFor({ policy_json: undefined })],
+    ['no ciphertext', opFor(), requestFor({ encrypted_data: undefined })],
+    ['no keystore key', opFor(), requestFor({ keystore_public_key: undefined })],
+    ['no signature', opFor(), requestFor({ policy_statement_signature: undefined })],
+    ['no statement at all', opFor(), { policy: JSON.parse(vector.policy_json), encrypted_data: vector.encrypted_base64 }],
+    ['no request data', opFor(), null],
+    ['a text with two readings, truly stated', opFor({ policy_hash: spaced.policy_hash }), requestFor({ ...spaced })],
+    ['a text that is not JSON', opFor(), requestFor({ policy_json: `${vector.policy_json}}` })],
+    ["a key the request names that is not the keystore's", opFor(), requestFor({ keystore_public_key: `ed25519:${'1'.repeat(32)}` })],
+  ];
+  for (const [name, op, requestData] of cases) {
+    const { viewMethod } = chain();
+    const shown = await checkText(op, requestData, viewMethod);
+    assert.equal(shown.status, 'unchecked', name);
+    assert.ok(!('policyJson' in shown), `${name}: a text is shown`);
+    assert.equal(shown.policyHash, op.policy_hash, `${name}: the hash the vote signs is not shown`);
+    assert.ok(typeof shown.reason === 'string' && shown.reason.length > 0, name);
+  }
+
+  // a keystore key the DAO does not approve, or a DAO that cannot be read
+  for (const viewMethod of [
+    chain({ approved: false }).viewMethod,
+    async () => {
+      throw new TypeError('fetch failed');
+    },
+  ]) {
+    const shown = await checkText(opFor(), requestFor(), viewMethod);
+    assert.equal(shown.status, 'unchecked');
+    assert.equal(shown.policyHash, vector.policy_hash);
+  }
+
+  // an operation that is not a policy update, or names no usable hash
+  assert.deepEqual(await checkText(opFor({ kind: 'transfer' }), requestFor()), {
+    status: 'unchecked',
+    policyHash: vector.policy_hash,
+    reason: 'the operation you sign is not a policy update',
+  });
+  assert.equal((await checkText(opFor({ policy_hash: 'not a hash' }), requestFor())).policyHash, null);
+});
+
+test('a policy update is told by the type the request names or by the kind of the operation it signs', () => {
+  assert.ok(isPolicyUpdate('policy_update', null));
+  assert.ok(isPolicyUpdate('transfer', { kind: 'policy_update' }));
+  assert.ok(!isPolicyUpdate('transfer', { kind: 'transfer' }));
+  assert.ok(!isPolicyUpdate('transfer', null));
+});
+
+test("the approvals pages show a policy update's request data nowhere, and its text only through the check", () => {
+  const view = readFileSync(new URL('../components/wallet/PolicyUpdateText.tsx', import.meta.url), 'utf8');
+  assert.ok(/if \(text\.status === 'verified'\) \{[\s\S]*JSON\.parse\(text\.policyJson\)/.test(view), 'the text shown is not the verified one');
+  const unchecked = view.slice(view.indexOf("The new policy&apos;s text cannot be checked"));
+  assert.ok(!/policyJson|request_data/.test(unchecked), 'the unchecked view shows a text');
+  assert.ok(unchecked.includes('text.policyHash'), 'the unchecked view does not show the hash');
+
+  const list = readFileSync(new URL('../app/wallet/approvals/page.tsx', import.meta.url), 'utf8');
+  assert.ok(list.includes("op_check.status === 'match' && isPolicyUpdate(pa.request_type, op_check.op)"), 'a policy text is checked for an operation not tied to the hash');
+  assert.ok(list.includes('await checkPolicyUpdateText({'));
+  assert.ok(/\{approval\.policy_text \? \(\s*<PolicyUpdateTextView text=\{approval\.policy_text\} \/>\s*\) : \(/.test(list), 'the request data is shown beside a policy update');
+  assert.equal([...list.matchAll(/JSON\.stringify\(approval\.request_data/g)].length, 1, 'the list page shows request data elsewhere');
+
+  const detail = readFileSync(new URL('../app/wallet/approvals/[id]/page.tsx', import.meta.url), 'utf8');
+  assert.ok(detail.includes("check.status === 'match' && isPolicyUpdate(data.request_type, check.op)"), 'a policy text is checked for an operation not tied to the hash');
+  assert.ok(detail.includes('await checkPolicyUpdateText({'));
+  assert.equal([...detail.matchAll(/JSON\.stringify\([^)]*request_data/g)].length, 0, 'the detail page shows the request data');
+});
+
+// The refused branch of each page: from the check of the operation to the end of its card.
+const refusedBranch = (source, matchAt, end) => {
+  const from = source.indexOf(matchAt);
+  const branch = source.slice(from, source.indexOf(end, from));
+  const refusedAt = branch.indexOf('// A refused request shows nothing it carries');
+  assert.ok(from > 0 && refusedAt > 0, 'the page has no refused branch');
+  return { matched: branch.slice(0, refusedAt), refused: branch.slice(refusedAt) };
+};
+
+test('a relabelled policy update whose operation does not match shows no policy text and no request data', async () => {
+  // A policy update named as a transfer, its request carrying a policy text,
+  // and an operation the hash is not of: the page refuses it.
+  const op = `{"kind":"policy_update","policy_hash":"${vector.policy_hash}","wallet_pubkey":"ed25519:${'ab'.repeat(32)}"}`;
+  const requestHash = Buffer.from(sha256(new TextEncoder().encode(`${op} `))).toString('hex');
+  const check = await checkOpAgainstHash(op, requestHash);
+  assert.equal(check.status, 'mismatch');
+  assert.equal((await checkOpAgainstHash(null, requestHash)).status, 'absent');
+  // only a matched operation is asked about a policy text
+  assert.ok(isPolicyUpdate('policy_update', null), 'the label alone still names a policy update');
+
+  const pages = [
+    [
+      '../app/wallet/approvals/page.tsx',
+      "{approval.op_check?.status === 'match' ? (",
+      '{/* Action buttons */}',
+      ["Request <code className=\"font-mono text-xs break-all\">{approval.id}</code>", '{approval.request_type}</code>'],
+    ],
+    [
+      '../app/wallet/approvals/[id]/page.tsx',
+      "{opCheck?.status === 'match' ? (",
+      '{policyFailure && (',
+      ['{approval.id}</code>', '{approval.request_type}</code>'],
+    ],
+  ];
+  for (const [path, matchAt, end, names] of pages) {
+    const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+    const { matched, refused } = refusedBranch(source, matchAt, end);
+    for (const shown of ['request_data', 'policy_text', 'policyText', 'PolicyUpdateTextView', 'policy_json', 'policyJson', 'CodeBlock', '<pre', 'JSON.stringify']) {
+      assert.ok(!refused.includes(shown), `${path}: a refused request shows ${shown}`);
+    }
+    assert.ok(!/\.op\b/.test(refused), `${path}: a refused request shows its operation`);
+    assert.ok(refused.includes("'Do not approve: the hash you would sign is NOT the hash of the operation the server describes. Nothing the request carries is shown.'"), path);
+    assert.ok(refused.includes("'Do not approve: this request carries no canonical operation to check the hash against"), path);
+    for (const name of names) assert.ok(refused.includes(name), `${path}: the refusal does not name ${name}`);
+    // what a matched request shows stays: the operation, and its request data or policy text
+    assert.ok(matched.includes('PolicyUpdateTextView text='), `${path}: a matched policy update lost its text`);
+  }
+  const list = readFileSync(new URL('../app/wallet/approvals/page.tsx', import.meta.url), 'utf8');
+  assert.ok(refusedBranch(list, "{approval.op_check?.status === 'match' ? (", '{/* Action buttons */}').matched.includes('JSON.stringify(approval.request_data, null, 2)'), 'a matched request lost its request data');
+});
+
+test('the wallets page keeps a key from its link only after its own chain read of that wallet stands', () => {
+  const manage = readFileSync(new URL('../app/wallet/manage/page.tsx', import.meta.url), 'utf8');
+  // the other saves are of a key typed in for a wallet the owner's own list on chain names
+  const saves = [...manage.matchAll(/saveWalletKey\(([^,]+),/g)].map((m) => m[1]);
+  assert.deepEqual(saves, ['pk', 'wallet.wallet_pubkey', 'wallet.wallet_pubkey'], 'the wallets page saves a key elsewhere');
+  const keep = body(manage, '  useEffect(() => {\n    const apiKey = urlKey;\n    if (!apiKey || !apiKeyWallet) return;', '\n  }, [');
+  const readAt = keep.indexOf('await readChainPolicy({ contractId, walletPubkey: pk, owner: accountId');
+  const standsAt = keep.indexOf("if (cancelled || (onChain.status !== 'none' && onChain.status !== 'owned')) return;");
+  const saveAt = keep.indexOf('saveWalletKey(pk, apiKey);');
+  assert.ok(readAt > 0 && readAt < standsAt && standsAt < saveAt, 'the key is saved before the chain read stands');
 });

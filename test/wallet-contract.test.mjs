@@ -316,6 +316,61 @@ test("the enclave's key is refused when the statement is not of this DAO, owner,
   }
 });
 
+
+/** Run `run` in a browser whose WebCrypto has no Ed25519: importing or verifying with it throws. */
+async function withoutWebCryptoEd25519(run) {
+  const subtle = globalThis.crypto.subtle;
+  const named = (algorithm) => (typeof algorithm === 'string' ? algorithm : algorithm?.name);
+  const refuse = (method) => {
+    const original = subtle[method];
+    subtle[method] = function (...args) {
+      const algorithm = method === 'importKey' ? args[2] : args[0];
+      if (named(algorithm) === 'Ed25519') return Promise.reject(new DOMException('Unrecognized name.', 'NotSupportedError'));
+      return original.apply(this, args);
+    };
+    return () => delete subtle[method];
+  };
+  const restore = [refuse('importKey'), refuse('verify')];
+  try {
+    return await run();
+  } finally {
+    for (const undo of restore) undo();
+  }
+}
+
+test("the enclave's key and an owner's NEP-413 signature are verified without the browser's WebCrypto Ed25519", async () => {
+  await withoutWebCryptoEd25519(async () => {
+    assert.equal(await withFetch(rpcAnswering(true).fetch, () => verify(stated)), statement.tee);
+    const signature = fromHex(statement.signature, 64);
+    for (const at of [0, 31, 32, 63]) {
+      const changed = signature.slice();
+      changed[at] ^= 1;
+      const { asked, fetch } = rpcAnswering(true);
+      await assert.rejects(
+        withFetch(fetch, () => verify({ ...stated, tee_key_signature: toHex(changed) })),
+        /Do not go on: .*the keystore's signature does not state/,
+        `byte ${at}`,
+      );
+      assert.equal(asked.length, 0, `byte ${at}: the DAO is read only for a signature that holds`);
+    }
+    await assert.rejects(withFetch(rpcAnswering(true).fetch, () => verify({ ...stated, tee_key_signature: 'ff'.repeat(64) })), /Do not go on/);
+
+    const nonce = fromHex(NEP413.nonce_hex, 32);
+    const key = fromHex(NEP413.owner_public_key_hex, 32);
+    const owners = fromBase64(NEP413.signature_base64);
+    assert.equal(await verifyNep413(key, owners, NEP413.message, NEP413.recipient, nonce), true);
+    for (const at of [0, 31, 32, 63]) {
+      const changed = owners.slice();
+      changed[at] ^= 1;
+      assert.equal(await verifyNep413(key, changed, NEP413.message, NEP413.recipient, nonce), false, `byte ${at}`);
+    }
+    // what no verifier can take is a `false`, not a crash
+    assert.equal(await verifyNep413(key, new Uint8Array(64).fill(0xff), NEP413.message, NEP413.recipient, nonce), false);
+    assert.equal(await verifyNep413(new Uint8Array(32).fill(0xff), owners, NEP413.message, NEP413.recipient, nonce), false);
+    assert.equal(await verifyNep413(key, owners, NEP413.message, NEP413.recipient, nonce.slice(1)), false);
+  });
+});
+
 test("the enclave's key is refused for a keystore the DAO does not approve, or a DAO that cannot be read", async () => {
   for (const approved of [false, 'true', null]) {
     await assert.rejects(withFetch(rpcAnswering(approved).fetch, () => verify(stated)), /is not a keystore dao\.outlayer\.testnet approved/);

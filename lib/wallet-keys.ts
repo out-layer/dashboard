@@ -56,6 +56,11 @@ export function getAllWalletKeys(): Record<string, StoredKey> {
   return load();
 }
 
+/** A saved key as a page shows it: its first 4 characters and its length, never the rest. */
+export function maskedWalletKey(apiKey: string): string {
+  return `${apiKey.slice(0, 4)}… (${apiKey.length} characters)`;
+}
+
 /** Remove a saved key */
 export function removeWalletKey(walletPubkey: string) {
   const store = load();

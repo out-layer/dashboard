@@ -165,7 +165,7 @@ const COMPROMISE: React.ReactNode[][] = [
   ['A prompt injection into the agent', 'An operation request, which the enclave judges by the policy'],
   [
     'A setup link',
-    'The right to name this wallet’s wallet contract once, within 24 hours, and only as the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. The link ends when the setup is finished. The owner’s sealed signature opens with the agent’s one-time key alone',
+    'The right to name this wallet’s wallet contract once, within 24 hours, and only as the 0s address of a fresh wallet contract on an approved build, the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. The link ends when the setup is finished. The owner’s sealed signature opens with the agent’s one-time key alone',
   ],
   [
     'The owner account’s key',
@@ -277,7 +277,7 @@ export default function OnChainCustodyPage() {
 
 const options = {
   apiKey: process.env.OUTLAYER_API_KEY!, // the wallet's API key
-  owner: 'alice.near', // the wallet's owner account
+  owner: 'alice.near', // the wallet's owner account, from the agent's operator: never from an API answer
 };
 
 const setup = await openSetup(options);
@@ -287,23 +287,26 @@ const setup = await openSetup(options);
         </SyntaxHighlighter>
         <p className="text-sm text-muted-foreground mt-1 mb-4">
           The wallet has to have an owner. Opening a setup again ends the earlier link. The link ends when the setup is finished. Whoever
-          holds it can name this wallet&rsquo;s wallet contract once, and only as the owner account or a sub-account of it; an
-          account is taken only when its pair of keys on chain holds this wallet&rsquo;s enclave key.
+          holds it can name this wallet&rsquo;s wallet contract once, and only as the <C>0s</C> address of a fresh wallet contract on
+          an approved build, the owner account or a sub-account of it; an account is taken only when its pair of keys on chain holds
+          this wallet&rsquo;s enclave key.
         </p>
 
         <h4 className="text-lg font-semibold mt-2 mb-2">2. The owner finishes it</h4>
         <ol className="list-decimal list-inside text-foreground space-y-2 mb-4">
           <li>Connects the owner account. The page shows the owner, the agent&rsquo;s OutLayer wallet, the enclave&rsquo;s key and the network.</li>
           <li>
-            Chooses the agent&rsquo;s account: a sub-account of theirs created for the agent with 0.5 NEAR for its storage (the page
-            offers <C>agent.&lt;owner&gt;</C>), or the owner account itself.
+            Chooses the agent&rsquo;s account: by default a new account with no key at its <C>0s</C> address, made from the
+            agent&rsquo;s keys; or a sub-account of theirs created for the agent with 0.5 NEAR for its storage (the page offers{' '}
+            <C>agent.&lt;owner&gt;</C>), or the owner account itself.
           </li>
           <li>For a sub-account, chooses what happens to the account&rsquo;s own keys (below).</li>
           <li>Signs one message. The agent&rsquo;s key follows from the signature; the page checks it and sends it nowhere but sealed to the agent.</li>
           <li>
-            Installs the wallet contract. The owner&rsquo;s wallet signs one plain transaction: the creation of the sub-account, or
-            one key added to the owner&rsquo;s own account for this step alone. The page then points the account at the published
-            build by its code hash (no code is uploaded), initialises it with the pair of keys and removes its own key.
+            Installs the wallet contract. The owner&rsquo;s wallet signs one plain transaction: a transfer to the page&rsquo;s
+            one-time key for a <C>0s</C> account, the creation of the sub-account, or one key added to the owner&rsquo;s own account
+            for this step alone. The page then points the account at the published
+            build by its code hash (no code is uploaded), initialises it with the pair of keys and removes its own key; for a <C>0s</C> account it closes the one-time key&rsquo;s account back to the owner.
           </li>
           <li>Hands the agent the signature and the key that made it, sealed to the agent&rsquo;s one-time key. OutLayer carries them sealed and cannot open them.</li>
           <li>
@@ -359,7 +362,8 @@ if (collected === null) {
         <p className="text-sm text-muted-foreground mt-1">
           <C>collectSetup</C> opens the owner&rsquo;s sealed signature, verifies it over the message it builds for <C>owner</C> and the
           wallet, checks through the NEAR RPC that the key that made it is a full-access key of <C>owner</C>, makes the agent&rsquo;s key
-          from it, and takes the account only when the chain shows it holds that key and the enclave&rsquo;s. It takes the enclave&rsquo;s key only with the keystore&rsquo;s signed statement of it for <C>owner</C> and this
+          from it, and takes the account only when it is the <C>0s</C> address of that pair, <C>owner</C> itself or an account
+          under <C>owner</C>, and the chain shows it holds that key and the enclave&rsquo;s. It takes the enclave&rsquo;s key only with the keystore&rsquo;s signed statement of it for <C>owner</C> and this
           wallet, from a keystore the keystore DAO approves. The key is the agent&rsquo;s own secret. <C>AgentKey.fromSeed(seed)</C> builds the same key from its 32-byte seed.
         </p>
       </section>
@@ -403,7 +407,7 @@ if (state.status === 'pending_approval') {
           </li>
           <li>
             <strong>A refusal is a <C>CustodyError</C></strong>: one of the API&rsquo;s, with its <C>code</C> and <C>status</C> (
-            <C>policy_denied</C>, <C>wallet_frozen</C>, <C>wallet_busy</C>, <C>below_min_amount_out</C>, …), or one of the
+            <C>policy_denied</C>, <C>wallet_frozen</C>, <C>wallet_busy</C>, <C>operation_waiting</C>, <C>below_min_amount_out</C>, …), or one of the
             client&rsquo;s own checks, in which case nothing was signed.
           </li>
         </ul>
@@ -459,8 +463,15 @@ if (state.status === 'pending_approval') {
           </li>
           <li>
             <strong>A freeze stops new requests, not the one already prepared.</strong> A prepared request carries the
-            enclave&rsquo;s half, and the wallet contract accepts it with the agent&rsquo;s half until its ten minutes end. One operation
-            runs at a time, so that is one request at most.
+            enclave&rsquo;s half, and the wallet contract accepts it with the agent&rsquo;s half until its ten minutes end. A wallet
+            has one prepared request at a time, so that is one request at most.
+          </li>
+          <li>
+            <strong>A wallet has one prepared request at a time.</strong> While another operation was handed the enclave&rsquo;s half,
+            did not succeed (a <C>failed</C> or <C>closed</C> one included), and is within its ten minutes and 30 seconds more, a
+            new id is refused with <C>409 operation_waiting</C>; the{' '}
+            <C>CustodyError</C>&rsquo;s <C>waitingOperationId</C> names that operation. Read it with <C>get(id)</C>, relay it if it is
+            still wanted, or ask again once its time has ended; there is no cancel. The same id continues.
           </li>
           <li>One operation of a wallet runs at a time; a second one is refused with <C>wallet_busy</C>.</li>
           <li>

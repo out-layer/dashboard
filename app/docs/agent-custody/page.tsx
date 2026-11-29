@@ -492,7 +492,10 @@ export default function AgentCustodyPage() {
  <p className="text-foreground mb-4">
  Policies are stored <strong>encrypted on-chain</strong> (on the NEAR blockchain). Only the controller can change them, and the
           TEE evaluates them before every signature, so the API gateway operator cannot tamper with the rules. The gateway keeps a
-          readable copy to show the policy to the owner and the agent.
+          readable copy to show the policy to the owner and the agent. The keystore signs, with its key in the OutLayer keystore
+          DAO, a statement that a ciphertext encrypts exactly a policy text for the wallet: the dashboard stores a policy only once
+          that statement verifies and the text is the policy it built, and shows a stored policy only from the ciphertext it read on
+          chain itself.
         </p>
 
  <p className="text-foreground mb-4">
@@ -501,7 +504,9 @@ export default function AgentCustodyPage() {
           delete waits for the votes of the approvers the policy names, counted against its threshold, inside the TEE. The
           controller alone can set the lock (a tightening) and cannot lift it; freezing stays the controller&apos;s. Signing a
           policy for a locked wallet answers <code className="bg-card-muted px-1 rounded">pending_approval</code>; once the
-          threshold is met the signature appears on the request and the controller sends it to the contract. Every policy
+          threshold is met the signature appears on the request and the controller sends it to the contract. An approver&apos;s
+          page shows the new policy&apos;s text only when the keystore&apos;s statement ties it to the hash the vote signs; otherwise
+          it shows the hash and says the text cannot be checked. Every policy
           write also carries a <code className="bg-card-muted px-1 rounded">version</code>, so a signature is good for one write.
         </p>
 

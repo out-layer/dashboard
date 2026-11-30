@@ -502,7 +502,10 @@ export default function AgentCustodyPage() {
  <strong>A locked policy.</strong> With <code className="bg-card-muted px-1 rounded">approval.locked</code> set, the policy is
           changed only with its approvers&apos; quorum: every later write &mdash; including the one that clears the lock &mdash; and every
           delete waits for the votes of the approvers the policy names, counted against its threshold, inside the TEE. The
-          controller alone can set the lock (a tightening) and cannot lift it; freezing stays the controller&apos;s. Signing a
+          controller alone can set the lock (a tightening) and cannot lift it; the contract&apos;s freeze stays the controller&apos;s
+          instant brake. The policy&apos;s own <code className="bg-card-muted px-1 rounded">frozen</code> freezes the wallet too, and
+          under a lock setting it and lifting it both wait for the quorum: when the threshold needs approvers other than the
+          controller, a stolen key of the controller cannot lift it. Signing a
           policy for a locked wallet answers <code className="bg-card-muted px-1 rounded">pending_approval</code>; once the
           threshold is met the signature appears on the request and the controller sends it to the contract. An approver&apos;s
           page shows the new policy&apos;s text only when the keystore&apos;s statement ties it to the hash the vote signs; otherwise

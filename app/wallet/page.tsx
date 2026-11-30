@@ -306,6 +306,14 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
    * waits for the votes.
    */
   const [lockPolicy, setLockPolicy] = useState(false);
+  /**
+   * The policy's own `frozen`: while on, the wallet starts no operation. Unlike the
+   * contract's freeze it is part of the policy, so on a locked policy setting
+   * and lifting it both wait for the approvers' quorum.
+   */
+  const [policyFrozen, setPolicyFrozen] = useState(false);
+  /** Whether the policy on chain, as read, freezes the wallet by itself. */
+  const [storedFrozen, setStoredFrozen] = useState(false);
   /** A write the current policy's approvers have to release before it goes on chain. */
   const [pendingWrite, setPendingWrite] = useState<Extract<PreparePolicyResult, { pending: true }> | null>(null);
   const [pickingUp, setPickingUp] = useState(false);
@@ -337,7 +345,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
   } = usePolicyForm({
     apiKeyHash,
     storedPolicy,
-    augmentPolicy: useCallback((base: Record<string, unknown>) => {
+    augmentPolicy: useCallback((built: Record<string, unknown>) => {
+      const base = policyFrozen ? { ...built, frozen: true } : built;
       if (!requireApproval) return base;
       const approvers: Approver[] = [
         ownerPubkey ? { id: owner, role: 'admin', pubkey: ownerPubkey } : { id: owner, role: 'admin' },
@@ -361,7 +370,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
           storedPolicy?.approval,
         ),
       };
-    }, [requireApproval, approvalRequired, additionalApprovers, owner, ownerPubkey, approvalTypes, otherExcluded, lockPolicy, storedPolicy, auto, autoSeveral]),
+    }, [policyFrozen, requireApproval, approvalRequired, additionalApprovers, owner, ownerPubkey, approvalTypes, otherExcluded, lockPolicy, storedPolicy, auto, autoSeveral]),
   });
 
   /** The form a wallet with no policy opens with. */
@@ -405,6 +414,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
       setChain(null);
       setExistingPolicy(null);
       setStoredPolicy(null);
+      setStoredFrozen(false);
+      setPolicyFrozen(false);
       setPendingWrite(null);
       setStored(false);
       setPolicyUnread(null);
@@ -465,6 +476,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
           } else {
             const parsed = parsePolicyResponse(policy, apiKeyHash);
             setStoredPolicy(policy);
+            setStoredFrozen(policy.frozen === true);
+            setPolicyFrozen(policy.frozen === true);
             setPolicyForm(applyRequested(parsed.form));
             setInertCapabilities(parsed.inertCapabilities);
             setRequireApproval(Boolean(parsed.approval));
@@ -767,7 +780,11 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     );
   }
 
-  const statusBadge = existingPolicy ? (
+  // The freeze as read before this visit's write: once a write lands, the chain
+  // holds another policy, read again on the next load.
+  const statusBadge = storedFrozen && !stored ? (
+    <Badge variant="info">Frozen by its policy</Badge>
+  ) : existingPolicy ? (
     <Badge variant="success">Protected: policy on chain</Badge>
   ) : (
     <Badge variant="warning">
@@ -1186,6 +1203,38 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         </>
       )}
 
+        {existingPolicy && ((lockPolicy && requireApproval) || policyFrozen || storedFrozen) && (
+          <div className={`mb-6 max-w-3xl rounded-lg border p-4 ${storedFrozen ? 'border-info/40 bg-info/5' : 'border-border bg-card'}`}>
+            {storedFrozen && (
+              <p className="mb-3 text-sm text-foreground">
+                This wallet is frozen by its policy: it starts no operation until a policy change lifts the freeze
+                {chain?.status === 'owned' && chain.locked ? ', and that change waits for the approvers’ quorum' : ''}.
+              </p>
+            )}
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={policyFrozen}
+                onChange={(e) => setPolicyFrozen(e.target.checked)}
+                disabled={jsonEdited}
+                className="mt-0.5 h-4 w-4 accent-accent"
+              />
+              <span>
+                Freeze the wallet in its policy
+                <span className="block text-xs text-muted-foreground">
+                  While on, the wallet starts no operation. The freeze on Wallets is your instant brake: your account sets and
+                  lifts it alone. This one is part of the policy, so on a locked policy setting it and lifting it both
+                  wait for the approvers&apos; quorum.{' '}
+                  {(parseInt(approvalRequired, 10) || 1) > 1
+                    ? 'Your vote alone does not meet it, so a stolen key of your account cannot lift the freeze.'
+                    : 'With 1 approval required your own vote meets it: a stolen key of your account could lift the freeze. Require at least 2.'}
+                  {jsonEdited && ' The JSON was edited by hand: its `frozen` is what will be stored.'}
+                </span>
+              </span>
+            </label>
+          </div>
+        )}
+
         <WalletPolicyForm
           policyForm={policyForm}
           onChange={setPolicyForm}
@@ -1216,6 +1265,11 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
             </p>
           ) : (
             <>
+              {policyFrozen && (
+                <p className="mt-2 text-sm font-medium text-info">
+                  Frozen by this policy: the key starts no operation while it holds, whatever is listed below.
+                </p>
+              )}
               <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-faint-foreground">Can</p>
               <ul className="mt-1 space-y-1 text-sm text-foreground">
                 {summary.can.length > 0 ? summary.can.map((line) => <li key={line}>{line}</li>) : <li className="text-muted-foreground">Nothing.</li>}

@@ -12,8 +12,19 @@ import type { PolicyUpdateText } from '@/lib/wallet-policy';
  */
 export function PolicyUpdateTextView({ text }: { text: PolicyUpdateText }) {
   if (text.status === 'verified') {
+    const freezes = (JSON.parse(text.policyJson) as { frozen?: unknown }).frozen === true;
     return (
       <div className="mt-3">
+        {freezes ? (
+          <p className="mb-2 text-sm font-medium text-foreground">
+            This policy freezes the wallet: while it holds, the wallet starts no operation, and lifting the freeze is another
+            change your votes decide.
+          </p>
+        ) : (
+          <p className="mb-2 text-xs text-muted-foreground">
+            This policy does not freeze the wallet: if the policy in force freezes it, this change lifts that freeze.
+          </p>
+        )}
         <CodeBlock
           code={JSON.stringify(JSON.parse(text.policyJson), null, 2)}
           language="json"

@@ -467,6 +467,12 @@ if (state.status === 'pending_approval') {
             has one prepared request at a time, so that is one request at most.
           </li>
           <li>
+            <strong>Two freezes.</strong> <C>freeze_wallet</C> on the policy contract is the owner&rsquo;s instant brake, set and
+            lifted by the owner&rsquo;s account alone. The policy&rsquo;s own <C>frozen</C> stops new requests the same way and is
+            part of the policy, so on a locked policy setting it and lifting it wait for the approvers&rsquo; quorum. While either
+            is set, nothing is prepared (<C>403 wallet_frozen</C>).
+          </li>
+          <li>
             <strong>A wallet has one prepared request at a time.</strong> While another operation was handed the enclave&rsquo;s half,
             did not succeed (a <C>failed</C> or <C>closed</C> one included), and is within its ten minutes and 30 seconds more, a
             new id is refused with <C>409 operation_waiting</C>; the{' '}

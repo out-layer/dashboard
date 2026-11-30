@@ -1412,23 +1412,27 @@ export async function checkPolicyUpdateText(params: {
 }
 
 /** The members of a policy `encrypt-policy` takes from its request. */
-const POLICY_MEMBERS = ['rules', 'approval', 'capabilities', 'webhook_url', 'authorized_key_hashes', 'refund_addresses'] as const;
+const POLICY_MEMBERS = ['rules', 'approval', 'capabilities', 'webhook_url', 'authorized_key_hashes', 'refund_addresses', 'frozen'] as const;
 
 /**
  * The document `encrypt-policy` stores for the policy `policyData` the page
- * sends: `version` 1, not frozen, each member as sent or `null`, and the
- * refund addresses under their chains' canonical names. Throws for a member
- * the API does not store: it would be dropped without a word.
+ * sends: `version` 1, `frozen` as sent (absent is `false`), each other member
+ * as sent or `null`, and the refund addresses under their chains' canonical
+ * names. Throws for a member the API does not store — it would be dropped
+ * without a word — and for a `frozen` that is not a boolean.
  */
 export function storedPolicyDocument(policyData: Record<string, unknown>): Record<string, unknown> {
   const unknown = Object.keys(policyData).filter((key) => !(POLICY_MEMBERS as readonly string[]).includes(key));
   if (unknown.length > 0) {
     throw new Error(`The policy names ${unknown.map((key) => `\`${key}\``).join(', ')} at its top level, which a policy does not hold: nothing was sent.`);
   }
+  if (policyData.frozen !== undefined && typeof policyData.frozen !== 'boolean') {
+    throw new Error('The policy\'s `frozen` is not `true` or `false`: nothing was sent.');
+  }
   const refund = asObject(policyData.refund_addresses);
   return {
     version: 1,
-    frozen: false,
+    frozen: policyData.frozen === true,
     rules: policyData.rules ?? null,
     approval: policyData.approval ?? null,
     capabilities: policyData.capabilities ?? null,

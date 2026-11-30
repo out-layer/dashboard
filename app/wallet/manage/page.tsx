@@ -658,6 +658,10 @@ function WalletManagePage() {
           {confirming.action === 'unfreeze' && (
             <ul className="list-disc space-y-1 pl-5">
               <li>The agent can act with this wallet again, within its policy as it is.</li>
+              <li>
+                A freeze set in the policy itself stays: this lifts the freeze of your account only. The wallet&apos;s
+                page shows whether its policy freezes it.
+              </li>
             </ul>
           )}
           {confirming.action === 'remove' && (

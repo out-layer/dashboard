@@ -278,8 +278,22 @@ test('a plaintext two parsers could read differently is refused, not compared', 
 });
 
 test('a member the API does not store is refused before anything is sent', () => {
-  assert.throws(() => storedPolicyDocument({ ...built, frozen: true }), /names `frozen` at its top level/);
+  assert.throws(() => storedPolicyDocument({ ...built, version: 2 }), /names `version` at its top level/);
   assert.throws(() => assertPolicyIsTheOneBuilt(documentOf(built), { ...built, wallet_id: 'w' }), /names `wallet_id`/);
+  for (const notABoolean of ['true', 1, null, {}]) {
+    assert.throws(() => storedPolicyDocument({ ...built, frozen: notABoolean }), /`frozen` is not `true` or `false`/, String(notABoolean));
+  }
+});
+
+test("the policy's own freeze is stored as the page sends it, and held to it", () => {
+  const frozen = { ...built, frozen: true };
+  assert.equal(storedPolicyDocument(frozen).frozen, true);
+  assert.equal(storedPolicyDocument({ ...built, frozen: false }).frozen, false);
+  assert.equal(storedPolicyDocument(built).frozen, false, 'absent is not frozen');
+  assert.doesNotThrow(() => assertPolicyIsTheOneBuilt(documentOf(built, { frozen: true }), frozen));
+  // the keystore's text that does not freeze, for a page that asked for the freeze, and the other way round
+  assert.throws(() => assertPolicyIsTheOneBuilt(documentOf(built), frozen), /`frozen` differs/);
+  assert.throws(() => assertPolicyIsTheOneBuilt(documentOf(built, { frozen: true }), built), /`frozen` differs/);
 });
 
 // ── A write is prepared only for a ciphertext that verified ──────────────────
@@ -359,7 +373,8 @@ test('a write is prepared with the ciphertext the keystore stated for the policy
 
 test('a document with a member the API does not store, or no object at all, is refused before encrypt-policy is asked', async () => {
   const documents = [
-    ['a member a policy does not hold', { ...built, frozen: true }, /names `frozen` at its top level, which a policy does not hold: nothing was sent/],
+    ['a member a policy does not hold', { ...built, version: 2 }, /names `version` at its top level, which a policy does not hold: nothing was sent/],
+    ['a freeze that is not a boolean', { ...built, frozen: 'yes' }, /`frozen` is not `true` or `false`: nothing was sent/],
     ['a wallet id of its own', { ...built, wallet_id: 'another-wallet' }, /names `wallet_id` at its top level/],
     ['an array', [built], /not a JSON object: nothing was sent/],
     ['null', null, /not a JSON object: nothing was sent/],
@@ -643,6 +658,21 @@ test('the pages show a stored policy only as the chain holds it', () => {
   const prepareCatch = body(WALLET_PAGE, 'const runPrepare = ', '\n  }, [');
   assert.ok(/err instanceof PolicyLockDisagreement\) setChainBlock\(/.test(prepareCatch), 'a disagreement on the lock leaves the form open');
   assert.ok(prepareCatch.includes('chain,\n'), 'the write is prepared without the chain read');
+});
+
+test("the wallet page keeps the stored policy's freeze unless the owner lifts it, and says it is frozen", () => {
+  const load = body(WALLET_PAGE, 'const parsed = parsePolicyResponse(policy, apiKeyHash);', 'setPolicyForm(');
+  assert.ok(load.includes('setStoredFrozen(policy.frozen === true);') && load.includes('setPolicyFrozen(policy.frozen === true);'), 'the freeze is not read from the verified policy');
+  const augment = body(WALLET_PAGE, 'augmentPolicy: useCallback(', '}, [');
+  assert.ok(augment.includes('const base = policyFrozen ? { ...built, frozen: true } : built;'), 'the form does not carry the freeze');
+  assert.ok(augment.indexOf('const base = policyFrozen') < augment.indexOf('if (!requireApproval) return base;'), 'a policy without approvers drops the freeze');
+  assert.ok(WALLET_PAGE.includes('checked={policyFrozen}') && WALLET_PAGE.includes('Frozen by its policy'));
+  const reset = body(WALLET_PAGE, '// A run starts from nothing', 'try {');
+  assert.ok(reset.includes('setStoredFrozen(false);') && reset.includes('setPolicyFrozen(false);'), "an earlier run's freeze is carried into the next wallet's form");
+  assert.ok(WALLET_PAGE.includes('disabled={jsonEdited}'), 'the checkbox stays live while the hand-edited JSON decides');
+  const update = readFileSync(new URL('../components/wallet/PolicyUpdateText.tsx', import.meta.url), 'utf8');
+  assert.ok(update.includes('.frozen === true') && update.includes('This policy freezes the wallet'), "the approver is not told the change freezes the wallet");
+  assert.ok(update.includes('this change lifts that freeze'), 'the approver is not told a change without the freeze lifts one in force');
 });
 
 test('a stored policy whose plaintext does not verify shows its reason and no form', () => {

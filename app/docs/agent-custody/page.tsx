@@ -823,10 +823,11 @@ Approver 2: Signs approval via NEAR wallet (dashboard)
         </p>
  <ol className="list-decimal list-inside space-y-2 text-foreground mb-4">
           <li><strong>Your signature is bound to the operation itself.</strong> A vote signs{' '}
-            <code className="bg-card-muted px-1 rounded">approve:{'}}approval_id{{'}:{'}}wallet_pubkey{{'}:{'}}request_hash{{'}</code>, where{' '}
+            <code className="bg-card-muted px-1 rounded">approve:{'}}approval_id{{'}:{'}}wallet_pubkey{{'}:{'}}request_hash{{'}:{'}}valid_until{{'}</code>, where{' '}
             <code className="bg-card-muted px-1 rounded">request_hash</code> is the SHA-256 of the operation in canonical form (recipient, token,
-            amount, and for an order its output terms and recipient type). It cannot be replayed for another
-            wallet or stretched to another operation.</li>
+            amount, and for an order its output terms and recipient type) and{' '}
+            <code className="bg-card-muted px-1 rounded">valid_until</code> is the end of the approval, 24 hours after it was opened. It cannot be
+            replayed for another wallet, stretched to another operation, or used after its approval has ended.</li>
           <li><strong>Your browser checks that before you can sign.</strong> The approvals page hashes the
             canonical operation itself and compares it with the hash you are about to sign. What is on screen is
             the parse of that exact string. If they differ &mdash; or the operation is missing &mdash; Approve is

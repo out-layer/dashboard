@@ -41,3 +41,40 @@ export async function checkOpAgainstHash(
   if (typeof op !== 'object' || op === null || Array.isArray(op)) return { status: 'mismatch' };
   return { status: 'match', op: op as Record<string, unknown> };
 }
+
+/** How long an approval lives, and the clock margin past it: `contract_vote::APPROVAL_WINDOW_SECS` and `VOTE_CLOCK_MARGIN_SECS`. */
+export const APPROVAL_WINDOW_SECS = 24 * 60 * 60;
+export const VOTE_CLOCK_MARGIN_SECS = 300;
+
+/**
+ * The exact text an approver signs for a vote on one approval:
+ * `{vote}:{approval_id}:{wallet_pubkey}:{request_hash}:{valid_until}`. The
+ * keystore rebuilds it from the approval it is handed and counts the vote only
+ * until `valid_until` (unix seconds), so a vote cannot be used once its approval
+ * has ended. The end comes from the API, so it is held here to what an approval
+ * can be: after now, and no further ahead than an approval lives — a vote for a
+ * later end would wait for it. Throws otherwise, and when a piece is missing:
+ * nothing is signed then.
+ */
+export function voteText(
+  vote: 'approve' | 'reject',
+  approval: { id: string; wallet_pubkey?: string | null; request_hash: string; valid_until?: unknown },
+  nowSecs: number = Math.floor(Date.now() / 1000),
+): string {
+  if (!approval.wallet_pubkey) {
+    throw new Error('This approval names no wallet key, which the vote is bound to. Nothing was signed.');
+  }
+  const until = approval.valid_until;
+  if (typeof until !== 'number' || !Number.isSafeInteger(until) || until <= 0) {
+    throw new Error('This approval names no end time, which the vote is bound to. Nothing was signed.');
+  }
+  if (until <= nowSecs) {
+    throw new Error('This approval has ended: a vote on it counts for nothing. Nothing was signed.');
+  }
+  if (until > nowSecs + APPROVAL_WINDOW_SECS + VOTE_CLOCK_MARGIN_SECS) {
+    throw new Error(
+      `This approval names an end ${new Date(until * 1000).toISOString()}, further ahead than an approval lives (24 hours). Do not sign it: nothing was signed.`,
+    );
+  }
+  return `${vote}:${approval.id}:${approval.wallet_pubkey}:${approval.request_hash}:${until}`;
+}

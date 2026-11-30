@@ -16,7 +16,7 @@ import { useInbox } from '@/contexts/InboxContext';
 import { usePageVisible } from '@/lib/use-page-visible';
 import { SignInPrompt } from '@/components/inbox/SignInPrompt';
 import * as inbox from '@/lib/inbox/api';
-import { checkOpAgainstHash, type OpCheck } from '@/lib/approval-hash';
+import { checkOpAgainstHash, voteText, type OpCheck } from '@/lib/approval-hash';
 import Link from 'next/link';
 import { findKeyForWallets, getWalletKey } from '@/lib/wallet-keys';
 import { paymentDestination, unlistedDestination } from '@/lib/approval-address';
@@ -37,6 +37,8 @@ interface PendingApproval {
   approved_count: number;
   request_hash: string;
   expires_at: string;
+  /** `expires_at` in unix seconds, bound into the vote: no vote counts after it. */
+  valid_until: number;
   created_at: string;
   // display helpers
   wallet_pubkey?: string;
@@ -279,8 +281,8 @@ function WalletApprovalsContent() {
       const nonceBytes = crypto.getRandomValues(new Uint8Array(32));
       const nonceBase64 = Buffer.from(nonceBytes).toString('base64');
 
-      // Build message: "approve:{approval_id}:{wallet_pubkey}:{request_hash}" — wallet_pubkey
-      // binds the vote to THIS wallet (no cross-wallet replay). Must match the keystore.
+      // "{vote}:{approval_id}:{wallet_pubkey}:{request_hash}:{valid_until}" — bound to THIS
+      // wallet and to the approval's end. Must match the keystore.
       if (!approval.wallet_pubkey) {
         throw new Error('Missing wallet_pubkey for this approval — open the approval detail to vote on it.');
       }
@@ -289,7 +291,7 @@ function WalletApprovalsContent() {
       if (vote === 'approve' && approval.op_check?.status !== 'match') {
         throw new Error('The operation shown could not be matched to the hash you would sign. Nothing was signed.');
       }
-      const message = `${vote}:${approvalId}:${approval.wallet_pubkey}:${approval.request_hash}`;
+      const message = voteText(vote, { ...approval, id: approvalId });
 
       // Sign with NEAR wallet (NEP-413)
       const signed = await signMessage({

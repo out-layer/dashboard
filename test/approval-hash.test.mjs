@@ -1,7 +1,8 @@
 // The browser-side check an approver's signature waits on.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkOpAgainstHash } from '../lib/approval-hash.ts';
+import { checkOpAgainstHash, voteText } from '../lib/approval-hash.ts';
+import { readFileSync } from 'node:fs';
 
 // The same pair is pinned in shared-tee-helpers
 // (`the_hash_an_approver_signs_is_pinned_to_a_vector_the_dashboard_shares`):
@@ -31,4 +32,46 @@ test('a hash that belongs to another operation is caught before anyone signs', a
 test('a row with no canonical op is reported as unchecked, never as verified', async () => {
   assert.equal((await checkOpAgainstHash(null, HASH)).status, 'absent');
   assert.equal((await checkOpAgainstHash(undefined, HASH)).status, 'absent');
+});
+
+// The same string is pinned in shared-tee-helpers (`the_vote_message_is_one_string_for_every_proof`).
+test('the vote text is the one the keystore rebuilds, bound to the approval end', () => {
+  const approval = {
+    id: 'example-approval-id',
+    wallet_pubkey: 'ed25519:example-wallet-key',
+    request_hash: 'example-request-hash',
+    valid_until: 1800086400,
+  };
+  const now = 1800000000;
+  assert.equal(voteText('approve', approval, now), 'approve:example-approval-id:ed25519:example-wallet-key:example-request-hash:1800086400');
+  assert.equal(voteText('reject', { ...approval, id: 'a', wallet_pubkey: 'ed25519:w', request_hash: 'h', valid_until: now + 7 }, now), `reject:a:ed25519:w:h:${now + 7}`);
+});
+
+test('a vote is not built without the wallet key or a whole end time', () => {
+  const now = 1800000000;
+  const approval = { id: 'a', wallet_pubkey: 'ed25519:w', request_hash: 'h', valid_until: now + 3600 };
+  for (const valid_until of [undefined, null, '1800086400', 1800086400.5, 0, -1, Number.MAX_SAFE_INTEGER + 2]) {
+    assert.throws(() => voteText('approve', { ...approval, valid_until }, now), /no end time/, String(valid_until));
+  }
+  assert.throws(() => voteText('approve', { ...approval, wallet_pubkey: '' }, now), /no wallet key/);
+});
+
+test('a vote is signed only for an end an approval can have: after now, within its day', () => {
+  const now = 1800000000;
+  const approval = { id: 'a', wallet_pubkey: 'ed25519:w', request_hash: 'h' };
+  assert.doesNotThrow(() => voteText('approve', { ...approval, valid_until: now + 1 }, now));
+  assert.doesNotThrow(() => voteText('approve', { ...approval, valid_until: now + 86400 + 300 }, now));
+  assert.throws(() => voteText('approve', { ...approval, valid_until: now }, now), /has ended/);
+  assert.throws(() => voteText('approve', { ...approval, valid_until: now - 60 }, now), /has ended/);
+  // an API that asks for a vote good for a month asks for one it could hold back and use later
+  assert.throws(() => voteText('approve', { ...approval, valid_until: now + 30 * 86400 }, now), /further ahead than an approval lives/);
+  assert.throws(() => voteText('approve', { ...approval, valid_until: now + 86400 + 301 }, now), /further ahead/);
+});
+
+test('both approval pages sign the text voteText builds, and no other', () => {
+  for (const path of ['../app/wallet/approvals/page.tsx', '../app/wallet/approvals/[id]/page.tsx']) {
+    const source = readFileSync(new URL(path, import.meta.url), 'utf8');
+    assert.ok(source.includes('const message = voteText(vote,'), `${path} builds the vote text itself`);
+    assert.ok(!/`\$\{vote\}:/.test(source), `${path} spells the vote text by hand`);
+  }
 });

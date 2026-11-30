@@ -6,7 +6,7 @@ import { getCoordinatorApiUrl } from '@/lib/api';
 import { useNearWallet } from '@/contexts/NearWalletContext';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { checkOpAgainstHash, type OpCheck } from '@/lib/approval-hash';
+import { checkOpAgainstHash, voteText, type OpCheck } from '@/lib/approval-hash';
 import { AgentChip } from '@/components/ui/agent-chip';
 import { implicitAccountOf } from '@/lib/short-account';
 import { getWalletKey } from '@/lib/wallet-keys';
@@ -30,6 +30,8 @@ interface ApprovalDetail {
   required_approvals: number;
   status: string;
   expires_at: string;
+  /** `expires_at` in unix seconds, bound into the vote: no vote counts after it. */
+  valid_until: number;
   created_at: string;
   approvers: {
     approver_id: string;
@@ -154,9 +156,9 @@ function ApprovalDetailContent() {
       const nonceBytes = crypto.getRandomValues(new Uint8Array(32));
       const nonceBase64 = Buffer.from(nonceBytes).toString('base64');
 
-      // Build message: "{vote}:{approval_id}:{wallet_pubkey}:{request_hash}" (all from the API).
-      // wallet_pubkey binds the vote to THIS wallet (no cross-wallet replay).
-      const message = `${vote}:${approval.id}:${approval.wallet_pubkey}:${approval.request_hash}`;
+      // "{vote}:{approval_id}:{wallet_pubkey}:{request_hash}:{valid_until}" (all from the API):
+      // bound to THIS wallet and to the approval's end, after which the vote counts for nothing.
+      const message = voteText(vote, approval);
 
       // Sign with NEAR wallet (NEP-413)
       const signed = await signMessage({

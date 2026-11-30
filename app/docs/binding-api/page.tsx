@@ -509,12 +509,12 @@ request_execution({ ..., use_bound_identity: true })`}
           with no <code className={code}>pubkey</code>: a pinned key means &ldquo;only this
           key&rdquo;, and a contract vote from a pinned approver is never counted.
         </p>
-        <pre className="bg-card-muted rounded p-4 text-sm overflow-x-auto mb-4">{`GET  /wallet/v1/approval/{id}          → wallet_pubkey, request_hash, op (no auth)
+        <pre className="bg-card-muted rounded p-4 text-sm overflow-x-auto mb-4">{`GET  /wallet/v1/approval/{id}          → wallet_pubkey, request_hash, valid_until, op (no auth)
 POST /wallet/v1/approve/{id}  { "account_id": "<wallet account>", "authorization": "<blob>" }
 POST /wallet/v1/reject/{id}   { "account_id": "<wallet account>", "authorization": "<blob>", "reason": "…" }
 
 payload the blob must authorize:
-  approve:{approval_id}:{wallet_pubkey}:{request_hash}     (reject:… for a reject)`}</pre>
+  approve:{approval_id}:{wallet_pubkey}:{request_hash}:{valid_until}     (reject:… for a reject)`}</pre>
         <p className="text-foreground mb-4">
           Before the vote is stored we read, at one block, the code the account runs, then
           call <code className={code}>w_is_signature_allowed</code> and{' '}

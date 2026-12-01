@@ -467,9 +467,12 @@ if (state.status === 'pending_approval') {
             has one prepared request at a time, so that is one request at most.
           </li>
           <li>
-            <strong>Two freezes.</strong> <C>freeze_wallet</C> on the policy contract is the owner&rsquo;s instant brake, set and
-            lifted by the owner&rsquo;s account alone. The policy&rsquo;s own <C>frozen</C> stops new requests the same way and is
-            part of the policy, so on a locked policy setting it and lifting it wait for the approvers&rsquo; quorum. While either
+            <strong>Two freezes.</strong> <C>freeze_wallet</C> on the policy contract is the owner&rsquo;s instant brake, set by
+            the owner&rsquo;s account alone. <C>unfreeze_wallet</C> lifts it from the same account, except while the policy is
+            locked: then a policy change filed with <C>&quot;unfreeze&quot;: true</C> on <C>sign-policy</C> lifts it, which the approvers&rsquo; quorum approves, and the lock stays. The policy&rsquo;s own <C>frozen</C> stops new
+            requests the same way and is part of the policy, so on a locked policy setting it and lifting it wait for the quorum.
+            The owner has no vote in it: a lock that names the account storing it among its approvers is
+            refused when it is stored (a lock already on chain keeps its approvers until its next write). While either
             is set, nothing is prepared (<C>403 wallet_frozen</C>).
           </li>
           <li>

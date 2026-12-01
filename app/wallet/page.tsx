@@ -275,7 +275,13 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
    * A write ready for the owner's transaction, and the policy text it was
    * made from: it is good only for that text.
    */
-  const [prepared, setPrepared] = useState<{ jsonText: string; caller: string; write: PreparedPolicyWrite } | null>(null);
+  const [prepared, setPrepared] = useState<{ jsonText: string; caller: string; unfreeze: boolean; write: PreparedPolicyWrite } | null>(null);
+  /**
+   * The owner asks this change to lift the contract's freeze too. Offered only
+   * on a locked, frozen wallet: there the contract does not lift the freeze
+   * for the owner's account alone, and the approvers vote on it with the change.
+   */
+  const [liftFreeze, setLiftFreeze] = useState(false);
   const [preparing, setPreparing] = useState(false);
   /** Why the last attempt failed, and the policy text it was for: an edit makes it worth repeating. */
   const [prepareFailure, setPrepareFailure] = useState<{ jsonText: string; message: string } | null>(null);
@@ -348,9 +354,10 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     augmentPolicy: useCallback((built: Record<string, unknown>) => {
       const base = policyFrozen ? { ...built, frozen: true } : built;
       if (!requireApproval) return base;
-      const approvers: Approver[] = [
-        ownerPubkey ? { id: owner, role: 'admin', pubkey: ownerPubkey } : { id: owner, role: 'admin' },
-      ];
+      // A lock guards against the owner's own key, so under one the owner is no approver.
+      const approvers: Approver[] = lockPolicy
+        ? []
+        : [ownerPubkey ? { id: owner, role: 'admin', pubkey: ownerPubkey } : { id: owner, role: 'admin' }];
       for (const line of additionalApprovers.split('\n')) {
         const approver = parseApproverLine(line);
         if (approver) approvers.push(approver);
@@ -412,6 +419,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
       setUnconfirmedKey(null);
       setWalletInfo(null);
       setChain(null);
+      setLiftFreeze(false);
       setExistingPolicy(null);
       setStoredPolicy(null);
       setStoredFrozen(false);
@@ -568,9 +576,15 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     return null;
   })();
 
+  /** Whether this change lifts the contract's freeze: asked, on a locked wallet the contract holds frozen. */
+  const unfreezeAsked = liftFreeze && chain?.status === 'owned' && chain.locked && chain.frozen;
   /** The prepared write, when it is for the policy text on screen and still good to send. */
   const ready =
-    prepared && prepared.jsonText === policyJsonText && prepared.caller === accountId && preparedWriteIsFresh(prepared.write)
+    prepared &&
+    prepared.jsonText === policyJsonText &&
+    prepared.caller === accountId &&
+    prepared.unfreeze === unfreezeAsked &&
+    preparedWriteIsFresh(prepared.write)
       ? prepared.write
       : null;
   const prepareError = prepareFailure && prepareFailure.jsonText === policyJsonText ? prepareFailure.message : null;
@@ -596,6 +610,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         keystoreDaoId: getVaultNetworkConfig(network).keystoreDaoId,
         viewMethod,
         chain,
+        unfreeze: unfreezeAsked,
       });
       if (run !== prepareRun.current) return;
       if (result.pending) {
@@ -603,7 +618,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         setPendingWrite(result);
         setApprovedPrepared(null);
       } else {
-        setPrepared({ jsonText, caller: accountId, write: result.prepared });
+        setPrepared({ jsonText, caller: accountId, unfreeze: unfreezeAsked, write: result.prepared });
       }
     } catch (err) {
       if (run !== prepareRun.current) return;
@@ -613,7 +628,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     } finally {
       if (run === prepareRun.current) setPreparing(false);
     }
-  }, [walletInfo, apiKey, accountId, coordinatorUrl, contractId, network, viewMethod, chain]);
+  }, [walletInfo, apiKey, accountId, coordinatorUrl, contractId, network, viewMethod, chain, unfreezeAsked]);
 
   // A wallet with NO policy on chain is prepared as the form is filled, so the
   // button that opens the wallet has nothing to wait for. Only then: replacing
@@ -699,6 +714,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         contractId,
         walletPubkey: pendingWrite.walletPubkey,
         encryptedData: pendingWrite.encryptedData,
+        unfreeze: pendingWrite.unfreeze,
         viewMethod,
       });
       if (outcome.status === 'pending_approval') {
@@ -862,7 +878,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
             {pendingWrite.requiredApprovals} vote(s) of its approvers, given on the{' '}
             <Link href="/wallet/approvals" className="text-accent-text underline">Approvals</Link> page. Once they have
             voted, one transaction from your wallet stores the policy below for{' '}
-            <AgentChip account={walletInfo.address} className="font-mono" /> under your account, replacing the current one.
+            <AgentChip account={walletInfo.address} className="font-mono" /> under your account, replacing the current one
+            {pendingWrite.unfreeze && <strong>, and lifts the freeze of the wallet</strong>}.
           </p>
           <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-faint-foreground">The policy this change stores</p>
           <pre className="mt-1 max-h-96 overflow-auto rounded-md border border-border bg-card-muted p-3 font-mono text-xs text-foreground">
@@ -880,7 +897,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
                 disabled={submitting}
                 className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
-                {submitting ? 'Waiting for your wallet…' : `Sign: store the approved policy (${depositNear(approvedPrepared.depositYocto)} NEAR deposit)`}
+                {submitting ? 'Waiting for your wallet…' : `Sign: store the approved policy${pendingWrite.unfreeze ? ' and lift the freeze' : ''} (${depositNear(approvedPrepared.depositYocto)} NEAR deposit)`}
               </button>
             ) : (
               <button
@@ -1058,7 +1075,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
               <div>
                 <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                   Other approvers, one per line: account[, pinned key]
-                  <InfoHint text="You are always the first approver. Every approver's vote counts the same, and under a lock each of them votes on changes to this policy too. A value starting with ed25519: pins the approver to one key; without it any full-access key of the account votes. A word after the account (admin, signer) is a label kept with the policy; it changes nothing." />
+                  <InfoHint text="You are the first approver, unless the policy is locked: a lock guards against a stolen key of your account, so under one only these approvers vote. Every approver's vote counts the same, and under a lock each of them votes on changes to this policy too. A value starting with ed25519: pins the approver to one key; without it any full-access key of the account votes. A word after the account (admin, signer) is a label kept with the policy; it changes nothing." />
                 </label>
                 <textarea
                   value={additionalApprovers}
@@ -1080,8 +1097,11 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
                   Lock: changes need the approvers&apos; quorum
                   <span className="block text-xs text-muted-foreground">
                     Every later change to this policy, unlocking and removing it included, waits for{' '}
-                    {approvalRequired || '1'} of the approvers. You can set this alone; you cannot undo it alone.
-                    Freezing the wallet stays yours.
+                    {approvalRequired || '1'} of the other approvers: under a lock you are not one of them, so your
+                    account has no vote on changes to this policy (an approver account that holds your key would). You can set this alone; you
+                    cannot undo it alone.
+                    You freeze the wallet alone; under the lock a freeze is lifted by a change the approvers approve,
+                    and the lock stays.
                   </span>
                 </span>
               </label>
@@ -1222,13 +1242,34 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
               <span>
                 Freeze the wallet in its policy
                 <span className="block text-xs text-muted-foreground">
-                  While on, the wallet starts no operation. The freeze on Wallets is your instant brake: your account sets and
-                  lifts it alone. This one is part of the policy, so on a locked policy setting it and lifting it both
-                  wait for the approvers&apos; quorum.{' '}
-                  {(parseInt(approvalRequired, 10) || 1) > 1
-                    ? 'Your vote alone does not meet it, so a stolen key of your account cannot lift the freeze.'
-                    : 'With 1 approval required your own vote meets it: a stolen key of your account could lift the freeze. Require at least 2.'}
+                  While on, the wallet starts no operation. The freeze on Wallets is your instant brake: your account sets it
+                  alone, and lifts it alone only while the policy is not locked. This one is part of the policy, so on a
+                  locked policy setting it and lifting it both wait for the approvers&apos; quorum, in which you have no
+                  vote.
                   {jsonEdited && ' The JSON was edited by hand: its `frozen` is what will be stored.'}
+                </span>
+              </span>
+            </label>
+          </div>
+        )}
+
+        {chain?.status === 'owned' && chain.locked && chain.frozen && (
+          <div className="mb-6 max-w-3xl rounded-lg border border-info/40 bg-info/5 p-4">
+            <p className="mb-3 text-sm text-foreground">
+              You froze this wallet on Wallets, and its policy is locked: your account does not lift that freeze alone.
+            </p>
+            <label className="flex items-start gap-2 text-sm text-foreground">
+              <input
+                type="checkbox"
+                checked={liftFreeze}
+                onChange={(e) => setLiftFreeze(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-accent"
+              />
+              <span>
+                Lift the freeze with this change
+                <span className="block text-xs text-muted-foreground">
+                  The approvers vote on lifting it together with the policy below, and the lock stays. Once their quorum
+                  approves and you store the change, the wallet starts operations again under that policy.
                 </span>
               </span>
             </label>

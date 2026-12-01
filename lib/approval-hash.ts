@@ -52,17 +52,26 @@ export const VOTE_CLOCK_MARGIN_SECS = 300;
  * keystore rebuilds it from the approval it is handed and counts the vote only
  * until `valid_until` (unix seconds), so a vote cannot be used once its approval
  * has ended. The end comes from the API, so it is held here to what an approval
- * can be: after now, and no further ahead than an approval lives — a vote for a
- * later end would wait for it. Throws otherwise, and when a piece is missing:
- * nothing is signed then.
+ * can be: after now, no further ahead than an approval lives — a vote for a
+ * later end would wait for it — and the same second as the approval's
+ * `expires_at`, the end the page shows. Throws otherwise, and when a piece is
+ * missing: nothing is signed then.
  */
 export function voteText(
   vote: 'approve' | 'reject',
-  approval: { id: string; wallet_pubkey?: string | null; request_hash: string; valid_until?: unknown },
+  approval: { id: string; wallet_pubkey?: string | null; request_hash: string; valid_until?: unknown; expires_at?: unknown },
   nowSecs: number = Math.floor(Date.now() / 1000),
 ): string {
   if (!approval.wallet_pubkey) {
     throw new Error('This approval names no wallet key, which the vote is bound to. Nothing was signed.');
+  }
+  // The fields are joined with colons: each is held to its own form, so none can carry another's.
+  if (
+    !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(approval.id) ||
+    !/^(ed25519:[0-9a-f]{64}|secp256k1:[0-9a-f]{66})$/.test(approval.wallet_pubkey) ||
+    !/^[0-9a-f]{64}$/.test(approval.request_hash)
+  ) {
+    throw new Error('This approval names an id, a wallet key or a request hash that is not in its form. Nothing was signed.');
   }
   const until = approval.valid_until;
   if (typeof until !== 'number' || !Number.isSafeInteger(until) || until <= 0) {
@@ -74,6 +83,12 @@ export function voteText(
   if (until > nowSecs + APPROVAL_WINDOW_SECS + VOTE_CLOCK_MARGIN_SECS) {
     throw new Error(
       `This approval names an end ${new Date(until * 1000).toISOString()}, further ahead than an approval lives (24 hours). Do not sign it: nothing was signed.`,
+    );
+  }
+  const shown = typeof approval.expires_at === 'string' ? Date.parse(approval.expires_at) : Number.NaN;
+  if (!Number.isFinite(shown) || Math.floor(shown / 1000) !== until) {
+    throw new Error(
+      `This approval shows an end (${String(approval.expires_at)}) other than the one the vote names (${new Date(until * 1000).toISOString()}). Do not sign it: nothing was signed.`,
     );
   }
   return `${vote}:${approval.id}:${approval.wallet_pubkey}:${approval.request_hash}:${until}`;

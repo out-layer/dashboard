@@ -11,7 +11,7 @@ import { AgentChip } from '@/components/ui/agent-chip';
 import { implicitAccountOf } from '@/lib/short-account';
 import { getWalletKey } from '@/lib/wallet-keys';
 import { unlistedDestination, paymentDestination } from '@/lib/approval-address';
-import { checkPolicyUpdateText, isPolicyUpdate, readPolicyOnChain, type PolicyUpdateText } from '@/lib/wallet-policy';
+import { checkPolicyUpdateText, isPolicyUpdate, policyUpdateVotable, readPolicyOnChain, type PolicyUpdateText } from '@/lib/wallet-policy';
 import { PolicyUpdateTextView } from '@/components/wallet/PolicyUpdateText';
 import { getVaultNetworkConfig } from '@/lib/vault';
 
@@ -97,6 +97,7 @@ function ApprovalDetailContent() {
               op: check.op,
               requestData: data.request_data,
               daoId: getVaultNetworkConfig(network).keystoreDaoId,
+              contractId,
               viewMethod,
             })
           : null,
@@ -140,6 +141,10 @@ function ApprovalDetailContent() {
     // Rejecting needs no such proof: it moves nothing.
     if (vote === 'approve' && opCheck?.status !== 'match') {
       setError('The operation shown could not be matched to the hash you would sign. Nothing was signed.');
+      return;
+    }
+    if (vote === 'approve' && policyText != null && !policyUpdateVotable(policyText)) {
+      setError('This policy change cannot be held to the chain, or is not for its next version: approve is off. Nothing was signed.');
       return;
     }
 
@@ -429,7 +434,12 @@ function ApprovalDetailContent() {
               </button>
               <button
                 onClick={() => handleVote('approve')}
-                disabled={voting !== null || !isConnected || opCheck?.status !== 'match'}
+                disabled={
+                  voting !== null ||
+                  !isConnected ||
+                  opCheck?.status !== 'match' ||
+                  (policyText != null && !policyUpdateVotable(policyText))
+                }
  className="px-6 py-3 bg-accent text-on-accent rounded-lg font-medium disabled:opacity-50"
               >
                 {voting === 'approve' ? 'Approving...' : 'Approve'}

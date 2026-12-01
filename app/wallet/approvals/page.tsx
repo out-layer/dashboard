@@ -20,7 +20,7 @@ import { checkOpAgainstHash, voteText, type OpCheck } from '@/lib/approval-hash'
 import Link from 'next/link';
 import { findKeyForWallets, getWalletKey } from '@/lib/wallet-keys';
 import { paymentDestination, unlistedDestination } from '@/lib/approval-address';
-import { checkPolicyUpdateText, isPolicyUpdate, readPolicyOnChain, type PolicyUpdateText } from '@/lib/wallet-policy';
+import { checkPolicyUpdateText, isPolicyUpdate, policyUpdateVotable, readPolicyOnChain, type PolicyUpdateText } from '@/lib/wallet-policy';
 import { PolicyUpdateTextView } from '@/components/wallet/PolicyUpdateText';
 import { getVaultNetworkConfig } from '@/lib/vault';
 
@@ -88,6 +88,8 @@ function WalletApprovalsContent() {
   const walletPubkeysRef = useRef<string[]>([]);
   /** The wallets the owner froze: what waits on them signs nothing until they are unfrozen. */
   const [frozenWallets, setFrozenWallets] = useState<Set<string>>(new Set());
+  /** The wallets whose policy freezes them, read with the key this browser holds: the same, until a policy change lifts it. */
+  const [policyFrozenWallets, setPolicyFrozenWallets] = useState<Set<string>>(new Set());
 
   // API key for approve action
   const [apiKey, setApiKey] = useState<string>('');
@@ -119,6 +121,7 @@ function WalletApprovalsContent() {
   const fetchPendingApprovals = useCallback(async (pubkeys: string[]) => {
     if (!token) return;
     const unasked: string[] = [];
+    const frozenByPolicy = new Set<string>();
     // Every wallet is asked at once: one after another, many wallets take
     // seconds each. Once a minute, so the wallets' routes stay within their
     // per-address bucket.
@@ -127,7 +130,7 @@ function WalletApprovalsContent() {
         try {
           const rows = await inbox.pendingApprovals(coordinatorUrl, token, pubkey);
           // The wallet's policy, read once per wallet with the key this browser
-          // holds, and only when something waiting on it is a payment.
+          // holds, when something waits on it: for its freeze, and for a payment's address.
           // It is the policy on chain, read through this page's own RPC and
           // used only under the keystore's statement; one that does not
           // verify is said to be so, and judges nothing.
@@ -147,6 +150,10 @@ function WalletApprovalsContent() {
               : Promise.resolve(null);
             return policy;
           };
+          if (rows.length > 0) {
+            const read = await walletPolicy();
+            if (read && !(read instanceof Error) && read.frozen === true) frozenByPolicy.add(pubkey);
+          }
           return await Promise.all(
             rows.map(async (row) => {
               const pa = row as unknown as PendingApproval;
@@ -166,6 +173,7 @@ function WalletApprovalsContent() {
                       op: op_check.op,
                       requestData: pa.request_data,
                       daoId: getVaultNetworkConfig(network).keystoreDaoId,
+                      contractId,
                       viewMethod: viewMethodRef.current,
                     })
                   : null;
@@ -179,6 +187,7 @@ function WalletApprovalsContent() {
       }),
     );
     setApprovals(perWallet.flat());
+    setPolicyFrozenWallets(frozenByPolicy);
     setError(
       unasked.length > 0
         ? `${unasked.length} of ${pubkeys.length} wallets could not be asked about, so this list may be incomplete: ${unasked[0]}`
@@ -270,6 +279,10 @@ function WalletApprovalsContent() {
   const handleVote = async (approvalId: string, vote: 'approve' | 'reject') => {
     const approval = approvals.find((a) => a.id === approvalId);
     if (!approval) return;
+    if (vote === 'approve' && approval.policy_text != null && !policyUpdateVotable(approval.policy_text)) {
+      setError('This policy change cannot be held to the chain, or is not for its next version: approve is off. Nothing was signed.');
+      return;
+    }
 
     setApprovingId(approvalId);
     setError(null);
@@ -504,12 +517,20 @@ function WalletApprovalsContent() {
                           Expired
                         </span>
                       )}
-                      {approval.wallet_pubkey && frozenWallets.has(approval.wallet_pubkey) && (
+                      {approval.wallet_pubkey && !(approval.op_check?.status === 'match' && approval.op_check.op.kind === 'policy_update') && frozenWallets.has(approval.wallet_pubkey) && (
                         <span
                           className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-info/10 text-info"
                           title="The wallet is frozen: an approval given now is carried out only after it is unfrozen."
                         >
                           Frozen — executes only after unfreeze
+                        </span>
+                      )}
+                      {approval.wallet_pubkey && !(approval.op_check?.status === 'match' && approval.op_check.op.kind === 'policy_update') && policyFrozenWallets.has(approval.wallet_pubkey) && (
+                        <span
+                          className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-info/10 text-info"
+                          title="The wallet's policy freezes it: while it holds, nothing approved here is carried out."
+                        >
+                          Frozen by its policy — nothing executes while it holds
                         </span>
                       )}
                     </div>
@@ -611,7 +632,11 @@ function WalletApprovalsContent() {
                       </button>
                       <button
                         onClick={() => handleVote(approval.id, 'approve')}
-                        disabled={approvingId === approval.id || approval.op_check?.status !== 'match'}
+                        disabled={
+                          approvingId === approval.id ||
+                          approval.op_check?.status !== 'match' ||
+                          (approval.policy_text != null && !policyUpdateVotable(approval.policy_text))
+                        }
  className="px-4 py-2 bg-accent text-on-accent text-sm rounded-lg font-semibold hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
                       >
                         {approvingId === approval.id ? 'Processing...' : 'Approve'}

@@ -66,6 +66,22 @@ test('a transaction that comes back with a failure is a policy that was not stor
   assert.deepEqual(asked, ['/wallet/v1/invalidate-cache']);
 });
 
+test('the transaction carries the signed unfreeze, as the contract rebuilds the signed message with it', async () => {
+  for (const unfreeze of [false, true]) {
+    const sent = [];
+    const signAndSendTransaction = async (tx) => {
+      sent.push(tx);
+      return { status: { SuccessValue: '' } };
+    };
+    await withFetch(api().fetch, () =>
+      storePreparedPolicy({ coordinatorUrl: COORDINATOR, walletId: 'wallet-1', contractId: 'outlayer.testnet', prepared: { write: { ...write, unfreeze }, depositYocto: '7' }, signAndSendTransaction }),
+    );
+    const args = JSON.parse(new TextDecoder().decode(sent[0].actions[0].functionCall.args));
+    assert.equal(args.unfreeze, unfreeze);
+    assert.equal(args.locked, write.locked);
+  }
+});
+
 /** The page's own view of the contract, answering each read with the next of `answers`. */
 function chainAnswers(...answers) {
   let n = 0;
@@ -90,7 +106,7 @@ test('a policy is stored only when the chain holds the ciphertext that was sent,
   // the wallet answers before the block is final: the policy before this store is read first
   const landed = await afterStore(chainAnswers(null, mine(OTHER), mine(SENT)));
   assert.equal(landed.kind, 'shown');
-  assert.deepEqual(landed.state, { status: 'owned', encryptedData: SENT, locked: false });
+  assert.deepEqual(landed.state, { status: 'owned', encryptedData: SENT, locked: false, frozen: false });
 
   const cases = [
     ['another ciphertext stays on chain', chainAnswers(mine(OTHER)), /another policy for this wallet than the one this transaction sent/],
@@ -109,7 +125,7 @@ test('a policy is stored only when the chain holds the ciphertext that was sent,
 });
 
 test('a storage deposit the contract does not answer stops the store, and is never guessed', async () => {
-  const released = { status: 'success', result: { wallet_pubkey: WALLET, encrypted_data: SENT, wallet_signature: 'ee'.repeat(64), version: 2, locked: false, valid_until: 2_000_000_000 } };
+  const released = { status: 'success', result: { wallet_pubkey: WALLET, encrypted_data: SENT, wallet_signature: 'ee'.repeat(64), version: 2, locked: false, unfreeze: false, valid_until: 2_000_000_000 } };
   const pickUp = (estimate) =>
     withFetch(api({ '/wallet/v1/requests/r-1': released }).fetch, () =>
       prepareApprovedPolicy({
@@ -119,6 +135,7 @@ test('a storage deposit the contract does not answer stops the store, and is nev
         contractId: 'outlayer.testnet',
         walletPubkey: WALLET,
         encryptedData: SENT,
+        unfreeze: false,
         viewMethod: async (params) => {
           assert.equal(params.method, 'estimate_wallet_policy_cost');
           return estimate();

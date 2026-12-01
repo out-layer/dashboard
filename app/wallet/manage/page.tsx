@@ -14,12 +14,16 @@ import { getCoordinatorApiUrl } from '@/lib/api';
 import Link from 'next/link';
 import { actionCreators } from '@near-js/transactions';
 import { saveWalletKey, getAllWalletKeys, getWalletKey, removeWalletKey, maskedWalletKey } from '@/lib/wallet-keys';
-import { readChainPolicy } from '@/lib/wallet-policy';
+import { readChainPolicy, readPolicyOnChain } from '@/lib/wallet-policy';
+import { getVaultNetworkConfig } from '@/lib/vault';
 
 interface WalletPolicy {
   wallet_pubkey: string;
   owner: string;
+  /** The contract's freeze: the owner's instant brake. */
   frozen: boolean;
+  /** The next write needs the approvers' quorum; a freeze is lifted only by a write they approve. */
+  locked: boolean;
   updated_at: number;
 }
 
@@ -187,6 +191,43 @@ function WalletManagePage() {
       loadWallets();
     }
   }, [isConnected, accountId, loadWallets]);
+
+  /**
+   * Per wallet this browser holds a key for: whether its policy freezes it,
+   * read from the ciphertext on chain under the keystore's statement; a string
+   * says why it could not be read. No entry: no key here, nothing asked.
+   */
+  const [policyFreeze, setPolicyFreeze] = useState<Record<string, boolean | string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const found: Record<string, boolean | string> = {};
+      await Promise.all(
+        wallets.map(async (wallet) => {
+          const apiKey = savedKeys[wallet.wallet_pubkey];
+          if (!apiKey) return;
+          try {
+            const policy = await readPolicyOnChain({
+              coordinatorUrl,
+              apiKey,
+              daoId: getVaultNetworkConfig(network).keystoreDaoId,
+              contractId,
+              walletPubkey: wallet.wallet_pubkey,
+              owner: accountId ?? '',
+              viewMethod,
+            });
+            found[wallet.wallet_pubkey] = policy?.frozen === true;
+          } catch (e) {
+            found[wallet.wallet_pubkey] = e instanceof Error ? e.message : String(e);
+          }
+        }),
+      );
+      if (!cancelled) setPolicyFreeze(found);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [wallets, savedKeys, coordinatorUrl, network, contractId, accountId, viewMethod]);
 
   const handleFreeze = async (walletPubkey: string) => {
     if (!accountId) return;
@@ -433,11 +474,13 @@ function WalletManagePage() {
  <div className="max-w-3xl space-y-4">
           {wallets.map((wallet) => {
             const walletKey = getWalletApiKey(wallet.wallet_pubkey);
+            const byPolicy = policyFreeze[wallet.wallet_pubkey];
+            const stopped = wallet.frozen || byPolicy === true;
             return (
             <div
               key={wallet.wallet_pubkey}
  className={`rounded-lg border ${
-                wallet.frozen ? 'border-info/40 bg-info/5' : 'border-border bg-card'
+                stopped ? 'border-info/40 bg-info/5' : 'border-border bg-card'
               }`}
             >
  <div className="px-4 py-4 sm:px-6">
@@ -447,11 +490,17 @@ function WalletManagePage() {
  <span className="inline-flex items-center px-2 py-0.5 rounded border border-border-strong text-xs font-semibold text-muted-foreground">
                         {wallet.wallet_pubkey.startsWith('ed25519:') ? 'NEAR' : wallet.wallet_pubkey.split(':')[0]}
                       </span>
-                      {wallet.frozen ? (
+                      {wallet.frozen && (
  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-info/10 text-info">
                           FROZEN
                         </span>
-                      ) : (
+                      )}
+                      {byPolicy === true && (
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-info/10 text-info">
+                          FROZEN BY ITS POLICY
+                        </span>
+                      )}
+                      {!stopped && byPolicy === false && (
  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-success/10 text-success-text">
                           Active
                         </span>
@@ -485,11 +534,24 @@ function WalletManagePage() {
                     )}
                     {wallet.frozen ? (
                       <IconAction
-                        title="Unfreeze: let the agent act again"
+                        title={
+                          wallet.locked
+                            ? 'Locked: lift the freeze with a policy change the approvers approve (Edit Policy)'
+                            : 'Unfreeze: let the agent act again'
+                        }
                         onClick={() => setConfirming({ action: 'unfreeze', walletPubkey: wallet.wallet_pubkey })}
-                        disabled={submitting}
+                        disabled={submitting || wallet.locked}
                       >
                         <UnlockIcon />
+                      </IconAction>
+                    ) : null}
+                    {wallet.frozen ? (
+                      <IconAction
+                        title="Freeze again: a policy change signed or approved before now can no longer be stored"
+                        onClick={() => setConfirming({ action: 'freeze', walletPubkey: wallet.wallet_pubkey })}
+                        disabled={submitting}
+                      >
+                        <LockIcon />
                       </IconAction>
                     ) : (
                       <IconAction
@@ -511,7 +573,24 @@ function WalletManagePage() {
                   </div>
                 </div>
 
-                {wallet.frozen && (
+                {wallet.frozen && wallet.locked && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    The policy is locked, so your account does not lift this freeze alone: on Edit Policy, file a change
+                    that lifts it. The approvers vote on it, and the lock stays.
+                  </p>
+                )}
+                {byPolicy === true && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Its policy freezes it: Unfreeze here does not lift that. A policy change does
+                    {wallet.locked ? ', and it waits for the approvers’ quorum' : ''}.
+                  </p>
+                )}
+                {typeof byPolicy === 'string' && (
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    Whether its policy freezes it is not known here: {byPolicy}
+                  </p>
+                )}
+                {stopped && (
  <p className="mt-2 text-xs text-muted-foreground">
                     Frozen: the agent can start nothing new. Orders it already placed stay open and keep filling &mdash;
                     a freeze does not cancel them. Cancelling is never frozen and the agent&apos;s API key still works for
@@ -652,7 +731,15 @@ function WalletManagePage() {
               <li>The agent can start nothing new with this wallet: no transfer, swap, withdrawal or call.</li>
               <li>Orders it already placed stay open and keep filling: a freeze cancels nothing.</li>
               <li>Cancelling is never frozen: the agent&apos;s API key still cancels its orders.</li>
-              <li>Unfreeze lets it act again, within its policy.</li>
+              <li>
+                {wallets.find((w) => w.wallet_pubkey === confirming.walletPubkey)?.locked
+                  ? 'Its policy is locked: a policy change the approvers approve lifts the freeze, not Unfreeze here.'
+                  : 'Unfreeze lets it act again, within its policy.'}
+              </li>
+              <li>
+                A policy change signed or approved before the freeze can no longer be stored, a change that lifts a freeze
+                included: freeze again to void one released since.
+              </li>
             </ul>
           )}
           {confirming.action === 'unfreeze' && (
@@ -673,7 +760,10 @@ function WalletManagePage() {
               </li>
               <li>A freeze, if any, is lifted.</li>
               <li>Approvals waiting on this wallet are no longer listed in your inbox.</li>
-              <li>The storage deposit of the policy is refunded to you.</li>
+              <li>
+                The policy&apos;s storage deposit is refunded to you, or to its payer if one was named; the small version
+                record paid with the first policy stays.
+              </li>
               <li>Limiting the wallet again takes a new policy, set with its API key.</li>
             </ul>
           )}

@@ -502,14 +502,19 @@ export default function AgentCustodyPage() {
  <strong>A locked policy.</strong> With <code className="bg-card-muted px-1 rounded">approval.locked</code> set, the policy is
           changed only with its approvers&apos; quorum: every later write &mdash; including the one that clears the lock &mdash; and every
           delete waits for the votes of the approvers the policy names, counted against its threshold, inside the TEE. The
-          controller alone can set the lock (a tightening) and cannot lift it; the contract&apos;s freeze stays the controller&apos;s
-          instant brake. The policy&apos;s own <code className="bg-card-muted px-1 rounded">frozen</code> freezes the wallet too, and
-          under a lock setting it and lifting it both wait for the quorum: when the threshold needs approvers other than the
-          controller, a stolen key of the controller cannot lift it. Signing a
+          controller alone can set the lock (a tightening) and cannot lift it, and is not one of its approvers: a lock that names
+          the controller among them is refused when it is stored, so the controller&apos;s own account has no vote (only
+          that exact account is refused: an approver account that holds the controller&apos;s key votes with it; a lock
+          already on chain keeps its approvers until its next write). The contract&apos;s freeze is the
+          controller&apos;s instant brake; under a lock it is lifted only by a policy change the quorum approves, and the lock stays. The policy&apos;s own{' '}
+          <code className="bg-card-muted px-1 rounded">frozen</code> freezes the wallet too, and under a lock setting it and lifting
+          it both wait for the quorum. Signing a
           policy for a locked wallet answers <code className="bg-card-muted px-1 rounded">pending_approval</code>; once the
           threshold is met the signature appears on the request and the controller sends it to the contract. An approver&apos;s
-          page shows the new policy&apos;s text only when the keystore&apos;s statement ties it to the hash the vote signs; otherwise
-          it shows the hash and says the text cannot be checked. Every policy
+          page shows the new policy&apos;s text only when the keystore&apos;s statement ties it to the hash the vote signs, and offers
+          Approve only when that text and the policy in force check out against the chain and the change is for the policy&apos;s
+          next version; otherwise it says why, and a reject is still possible. Votes are bound to the state of the policy they
+          were cast over: a write or a freeze after them leaves them counting for nothing. Every policy
           write also carries a <code className="bg-card-muted px-1 rounded">version</code>, so a signature is good for one write.
         </p>
 
@@ -519,7 +524,7 @@ export default function AgentCustodyPage() {
           pays it for the owner &mdash; a relayer, or an app that funds the owner&apos;s account &mdash; the owner names that
           payer in <code className="bg-card-muted px-1 rounded">storage_refund_to</code> when the policy is created. Every
           refund of the deposit then goes to the payer: the excess at creation, the difference when the policy shrinks, and
-          the whole deposit when it is deleted. The owner still updates, freezes and deletes the policy as before, but
+          the deposit held when it is deleted (the version record charged with the first policy is not refunded). The owner still updates, freezes and deletes the policy as before, but
           cannot change where the deposit goes; only the payer can, with{' '}
  <code className="bg-card-muted px-1 rounded">set_storage_refund_to</code>, for example to hand it to the owner. A payer
           can only be named when the policy is created.{' '}
@@ -823,11 +828,14 @@ Approver 2: Signs approval via NEAR wallet (dashboard)
         </p>
  <ol className="list-decimal list-inside space-y-2 text-foreground mb-4">
           <li><strong>Your signature is bound to the operation itself.</strong> A vote signs{' '}
-            <code className="bg-card-muted px-1 rounded">approve:{'}}approval_id{{'}:{'}}wallet_pubkey{{'}:{'}}request_hash{{'}:{'}}valid_until{{'}</code>, where{' '}
+            <code className="bg-card-muted px-1 rounded">{'approve:{approval_id}:{wallet_pubkey}:{request_hash}:{valid_until}'}</code>, where{' '}
             <code className="bg-card-muted px-1 rounded">request_hash</code> is the SHA-256 of the operation in canonical form (recipient, token,
             amount, and for an order its output terms and recipient type) and{' '}
             <code className="bg-card-muted px-1 rounded">valid_until</code> is the end of the approval, 24 hours after it was opened. It cannot be
-            replayed for another wallet, stretched to another operation, or used after its approval has ended.</li>
+            replayed for another wallet, stretched to another operation, or used after its approval has ended (by the keystore&apos;s
+            clock, which its host supplies). Until then it
+            counts: within that day a compromised API could present the same votes again and have the same operation signed
+            more than once, each time within the per-transaction limit. A wallet contract&apos;s operation is signed once.</li>
           <li><strong>Your browser checks that before you can sign.</strong> The approvals page hashes the
             canonical operation itself and compares it with the hash you are about to sign. What is on screen is
             the parse of that exact string. If they differ &mdash; or the operation is missing &mdash; Approve is

@@ -21,6 +21,7 @@ import {
   PolicyLockDisagreement,
   assertPolicyIsTheOneBuilt,
   checkPolicyUpdateText,
+  policyUpdateVotable,
   isPolicyUpdate,
   policyStatement,
   prepareApprovedPolicy,
@@ -331,15 +332,16 @@ const signedAnswer = {
   public_key_hex: WALLET_HEX,
   version: 1,
   locked: false,
+  unfreeze: false,
   valid_until: 2_000_000_000,
   policy_hash: voteHash(documentOf(built)),
 };
 
 const NO_POLICY = { status: 'none' };
-const LOCKED = { status: 'owned', encryptedData: OTHER_CIPHERTEXT, locked: true };
-const UNLOCKED = { status: 'owned', encryptedData: OTHER_CIPHERTEXT, locked: false };
+const LOCKED = { status: 'owned', encryptedData: OTHER_CIPHERTEXT, locked: true, frozen: false };
+const UNLOCKED = { status: 'owned', encryptedData: OTHER_CIPHERTEXT, locked: false, frozen: false };
 
-const prepare = (viewMethod, policy = built, chainRead = NO_POLICY) =>
+const prepare = (viewMethod, policy = built, chainRead = NO_POLICY, unfreeze = false) =>
   preparePolicyWrite({
     coordinatorUrl: COORDINATOR,
     apiKey: 'wk_test',
@@ -351,6 +353,7 @@ const prepare = (viewMethod, policy = built, chainRead = NO_POLICY) =>
     keystoreDaoId: vector.dao,
     viewMethod,
     chain: chainRead,
+    unfreeze,
   });
 
 test('a write is prepared with the ciphertext the keystore stated for the policy on the page', async () => {
@@ -361,12 +364,12 @@ test('a write is prepared with the ciphertext the keystore stated for the policy
   assert.deepEqual(result, {
     pending: false,
     prepared: {
-      write: { walletPubkey: vector.wallet, encryptedData: CIPHERTEXT, walletSignature: 'ee'.repeat(64), version: 1, locked: false, validUntil: 2_000_000_000 },
+      write: { walletPubkey: vector.wallet, encryptedData: CIPHERTEXT, walletSignature: 'ee'.repeat(64), version: 1, locked: false, unfreeze: false, validUntil: 2_000_000_000 },
       depositYocto: '7',
     },
   });
   assert.deepEqual(asked.map((a) => a.route), ['/wallet/v1/encrypt-policy', '/wallet/v1/sign-policy']);
-  assert.deepEqual(asked[1].body, { encrypted_data: CIPHERTEXT, caller: 'alice.testnet' });
+  assert.deepEqual(asked[1].body, { encrypted_data: CIPHERTEXT, caller: 'alice.testnet', unfreeze: false });
   // the keystore's key was asked of the DAO before anything was signed for
   assert.equal(views[0].method, 'is_keystore_approved');
 });
@@ -418,9 +421,9 @@ test('a write is refused, with nothing asked to be signed, when the API answers 
 
 test('a change its approvers released is taken only with the ciphertext that was verified when it was filed', async () => {
   const honest = { encrypted_base64: CIPHERTEXT, ...(await keystoreStates(CIPHERTEXT, documentOf(built))) };
-  const pending = { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: voteHash(documentOf(built)) } };
+  const pending = { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: voteHash(documentOf(built)), unfreeze: true } };
   const filing = api({ '/wallet/v1/encrypt-policy': honest, '/wallet/v1/sign-policy': pending });
-  const filed = await withFetch(filing.fetch, () => prepare(chain().viewMethod, built, LOCKED));
+  const filed = await withFetch(filing.fetch, () => prepare(chain().viewMethod, built, { ...LOCKED, frozen: true }, true));
   // the filed change carries the plaintext the keystore stated: the page shows it as what will be stored
   assert.deepEqual(filed, {
     pending: true,
@@ -429,10 +432,14 @@ test('a change its approvers released is taken only with the ciphertext that was
     requiredApprovals: 2,
     walletPubkey: vector.wallet,
     encryptedData: CIPHERTEXT,
+    unfreeze: true,
     policyJson: documentOf(built),
   });
+  // a change filed with the approvers that does not lift the freeze as asked is refused
+  const kept = api({ '/wallet/v1/encrypt-policy': honest, '/wallet/v1/sign-policy': { ...pending, request_data: { ...pending.request_data, unfreeze: false } } });
+  await assert.rejects(withFetch(kept.fetch, () => prepare(chain().viewMethod, built, { ...LOCKED, frozen: true }, true)), /does not lift the freeze as this page asked/);
 
-  const released = (result) => ({ status: 'success', result: { wallet_signature: 'ee'.repeat(64), version: 4, locked: true, valid_until: 2_000_000_000, ...result } });
+  const released = (result) => ({ status: 'success', result: { wallet_signature: 'ee'.repeat(64), version: 4, locked: true, unfreeze: true, valid_until: 2_000_000_000, ...result } });
   const pickUp = (result) =>
     withFetch(api({ '/wallet/v1/requests/r-1': released(result) }).fetch, () =>
       prepareApprovedPolicy({
@@ -442,17 +449,19 @@ test('a change its approvers released is taken only with the ciphertext that was
         contractId: 'outlayer.testnet',
         walletPubkey: filed.walletPubkey,
         encryptedData: filed.encryptedData,
+        unfreeze: filed.unfreeze,
         viewMethod: chain().viewMethod,
       }),
     );
   const ready = await pickUp({ wallet_pubkey: vector.wallet, encrypted_data: CIPHERTEXT });
   assert.equal(ready.status, 'ready');
-  assert.deepEqual(ready.prepared.write, { walletPubkey: vector.wallet, encryptedData: CIPHERTEXT, walletSignature: 'ee'.repeat(64), version: 4, locked: true, validUntil: 2_000_000_000 });
+  assert.deepEqual(ready.prepared.write, { walletPubkey: vector.wallet, encryptedData: CIPHERTEXT, walletSignature: 'ee'.repeat(64), version: 4, locked: true, unfreeze: true, validUntil: 2_000_000_000 });
 
   for (const swapped of [
     { wallet_pubkey: vector.wallet, encrypted_data: OTHER_CIPHERTEXT },
     { wallet_pubkey: `ed25519:${'ab'.repeat(32)}`, encrypted_data: CIPHERTEXT },
     { wallet_pubkey: vector.wallet },
+    { wallet_pubkey: vector.wallet, encrypted_data: CIPHERTEXT, unfreeze: false },
   ]) {
     const refused = await pickUp(swapped);
     assert.equal(refused.status, 'failed');
@@ -544,7 +553,7 @@ test("the wallet's policy is read with its owner and its lock, through the page'
   for (const locked of [false, true]) {
     const onChain = { owner: 'alice.testnet', encrypted_data: CIPHERTEXT, frozen: false, locked };
     const { asked, viewMethod } = chain({ policy: onChain });
-    assert.deepEqual(await chainPolicy(viewMethod), { status: 'owned', encryptedData: CIPHERTEXT, locked });
+    assert.deepEqual(await chainPolicy(viewMethod), { status: 'owned', encryptedData: CIPHERTEXT, locked, frozen: false });
     assert.deepEqual(
       asked.map((v) => [v.contractId, v.method, v.args]),
       [['outlayer.testnet', 'get_wallet_policy', { wallet_pubkey: vector.wallet }]],
@@ -673,6 +682,12 @@ test("the wallet page keeps the stored policy's freeze unless the owner lifts it
   const update = readFileSync(new URL('../components/wallet/PolicyUpdateText.tsx', import.meta.url), 'utf8');
   assert.ok(update.includes('.frozen === true') && update.includes('This policy freezes the wallet'), "the approver is not told the change freezes the wallet");
   assert.ok(update.includes('this change lifts that freeze'), 'the approver is not told a change without the freeze lifts one in force');
+  assert.ok(update.includes('This change LIFTS the freeze of the policy in force') && update.includes('if (!freezes && inForce.frozen)'), 'the approver is not told plainly that the change lifts a freeze in force');
+  assert.ok(update.includes('This change FREEZES the wallet') && update.includes('if (freezes && !inForce.frozen)'));
+  assert.ok(update.includes('{text.unlocks && (') && update.includes('This change UNLOCKS the policy'), 'the approver is not told a change unlocks the policy');
+  assert.ok(update.includes('{text.unfreezes &&') && update.includes('This change LIFTS the owner&apos;s freeze'), 'the approver is not told a change lifts the owner’s freeze');
+  assert.ok(update.includes("text.inForce.status === 'verified' && !text.inForce.contractFrozen") && update.includes('the wallet is not frozen now: it lifts nothing'), 'an unfreeze over a wallet that is not frozen is shown as lifting a freeze');
+  assert.ok(update.includes('{text.stale && (') && update.includes('!text.stale &&'), 'an out-of-date change is not said so, or is still shown as lifting a freeze');
 });
 
 test('a stored policy whose plaintext does not verify shows its reason and no form', () => {
@@ -715,6 +730,7 @@ const opFor = (over = {}) => ({
   policy_hash: vector.policy_hash,
   version: 4,
   locked: false,
+  unfreeze: false,
   caller: 'alice.testnet',
   ...over,
 });
@@ -733,7 +749,7 @@ const requestFor = (over = {}) => ({
   ...over,
 });
 const checkText = (op, requestData, viewMethod = chain().viewMethod) =>
-  checkPolicyUpdateText({ op, requestData, daoId: vector.dao, viewMethod });
+  checkPolicyUpdateText({ op, requestData, daoId: vector.dao, contractId: 'outlayer.testnet', viewMethod });
 
 test("an approver is shown the new policy's text when the keystore states it for the hash the vote signs", async () => {
   assert.equal(JSON.stringify(JSON.parse(vector.policy_json)), vector.policy_json, 'the vector has one reading');
@@ -742,8 +758,78 @@ test("an approver is shown the new policy's text when the keystore states it for
     status: 'verified',
     policyJson: vector.policy_json,
     policyHash: vector.policy_hash,
+    unlocks: true,
+    unfreezes: false,
+    stale: false,
+    inForce: { status: 'unchecked', reason: 'the request does not carry the policy in force' },
   });
   assert.deepEqual(asked, [{ contractId: vector.dao, method: 'is_keystore_approved', args: { public_key: vector.public_key } }]);
+});
+
+test('an approver is told whether the policy in force freezes the wallet, only from the ciphertext on chain under the statement', async () => {
+  const frozenText = documentOf(built, { frozen: true });
+  const openText = documentOf(built);
+  const inForce = async (text, encrypted = CIPHERTEXT) => ({ encrypted_data: encrypted, ...(await keystoreStates(encrypted, text)) });
+  // opFor() files version 4: the chain holds version 3, so the change is the next one
+  const onChain = { owner: 'alice.testnet', encrypted_data: CIPHERTEXT, frozen: false, locked: true, version: 3 };
+
+  for (const [text, frozen] of [[frozenText, true], [openText, false]]) {
+    const { asked, viewMethod } = chain({ policy: onChain });
+    const shown = await checkText(opFor(), requestFor({ in_force: await inForce(text) }), viewMethod);
+    assert.equal(shown.status, 'verified');
+    assert.deepEqual(shown.inForce, { status: 'verified', frozen, contractFrozen: false, version: 3 });
+    assert.equal(shown.stale, false);
+    assert.ok(
+      asked.some((v) => v.contractId === 'outlayer.testnet' && v.method === 'get_wallet_policy' && v.args.wallet_pubkey === vector.wallet),
+      'the policy in force is not read from the chain',
+    );
+  }
+
+  // the owner's own freeze is read with the policy in force; a change that keeps the lock unlocks nothing
+  {
+    const { viewMethod } = chain({ policy: { ...onChain, frozen: true } });
+    const shown = await checkText(opFor({ locked: true, unfreeze: true }), requestFor({ locked: true, in_force: await inForce(frozenText) }), viewMethod);
+    assert.equal(shown.unlocks, false);
+    assert.equal(shown.unfreezes, true, 'the approver is told the change lifts the owner’s freeze');
+    assert.deepEqual(shown.inForce, { status: 'verified', frozen: true, contractFrozen: true, version: 3 });
+  }
+  // a freeze moved the version on after the change was filed: the vote would not count
+  {
+    const { viewMethod } = chain({ policy: { ...onChain, frozen: true, version: 4 } });
+    const shown = await checkText(opFor({ locked: true, unfreeze: true }), requestFor({ locked: true, in_force: await inForce(frozenText) }), viewMethod);
+    assert.equal(shown.stale, true, 'an approval the chain moved past is shown as out of date');
+    assert.equal(policyUpdateVotable(shown), false);
+  }
+  // a change filed for a version ahead of the next one is not voted for either: a freeze would make it count
+  {
+    const { viewMethod } = chain({ policy: { ...onChain, version: 2 } });
+    const shown = await checkText(opFor({ locked: true, unfreeze: true }), requestFor({ locked: true, in_force: await inForce(frozenText) }), viewMethod);
+    assert.equal(shown.stale, true, 'a change for a version ahead of the next is shown as not the next');
+    assert.equal(policyUpdateVotable(shown), false);
+  }
+  // the next version, with the policy in force checked: voted for
+  {
+    const { viewMethod } = chain({ policy: onChain });
+    assert.equal(policyUpdateVotable(await checkText(opFor(), requestFor({ in_force: await inForce(openText) }), viewMethod)), true);
+    // the policy in force not checked: not voted for
+    assert.equal(policyUpdateVotable(await checkText(opFor(), requestFor(), viewMethod)), false);
+  }
+
+  const other = base64(Uint8Array.from({ length: 80 }, (_, i) => (i * 7 + 3) & 255));
+  const forged = await inForce(frozenText);
+  for (const [name, carried, policy] of [
+    ['a copy that is not the ciphertext on chain', await inForce(openText, other), onChain],
+    ['no policy on chain', await inForce(openText), null],
+    ['another text under the statement', { ...forged, policy_json: openText }, onChain],
+    ['no statement', { encrypted_data: CIPHERTEXT, policy_json: openText }, onChain],
+    ['no copy at all', undefined, onChain],
+  ]) {
+    const { viewMethod } = chain({ policy });
+    const shown = await checkText(opFor(), requestFor({ in_force: carried }), viewMethod);
+    assert.equal(shown.status, 'verified', `${name}: the new policy's text stands on its own`);
+    assert.equal(shown.inForce.status, 'unchecked', name);
+    assert.ok(shown.inForce.reason.length > 0, name);
+  }
 });
 
 test("an approver is shown no text, only the hash, when anything about the new policy does not check out", async () => {
@@ -820,7 +906,11 @@ test("the approvals pages show a policy update's request data nowhere, and its t
   assert.ok(/\{approval\.policy_text \? \(\s*<PolicyUpdateTextView text=\{approval\.policy_text\} \/>\s*\) : \(/.test(list), 'the request data is shown beside a policy update');
   assert.equal([...list.matchAll(/JSON\.stringify\(approval\.request_data/g)].length, 1, 'the list page shows request data elsewhere');
 
+  assert.ok(list.includes('(approval.policy_text != null && !policyUpdateVotable(approval.policy_text))'), 'the list page approves a policy change it could not hold to the chain');
+  assert.ok(list.includes("if (vote === 'approve' && approval.policy_text != null && !policyUpdateVotable(approval.policy_text)) {"), 'the list page signs past a disabled button');
   const detail = readFileSync(new URL('../app/wallet/approvals/[id]/page.tsx', import.meta.url), 'utf8');
+  assert.ok(detail.includes('(policyText != null && !policyUpdateVotable(policyText))'), 'the detail page approves a policy change it could not hold to the chain');
+  assert.ok(detail.includes("if (vote === 'approve' && policyText != null && !policyUpdateVotable(policyText)) {"), 'the detail page signs past a disabled button');
   assert.ok(detail.includes("check.status === 'match' && isPolicyUpdate(data.request_type, check.op)"), 'a policy text is checked for an operation not tied to the hash');
   assert.ok(detail.includes('await checkPolicyUpdateText({'));
   assert.equal([...detail.matchAll(/JSON\.stringify\([^)]*request_data/g)].length, 0, 'the detail page shows the request data');

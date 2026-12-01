@@ -1346,13 +1346,99 @@ export async function verifyPolicyStatement(answer: unknown, expected: PolicySta
  *
  * - `verified`: `policyJson`, the new policy's text, which an approved
  *   keystore stated is the plaintext of the request's ciphertext for the
- *   wallet in the operation, with `policyHash`, the hash in the vote;
+ *   wallet in the operation, with `policyHash`, the hash in the vote,
+ *   `unlocks`, whether the operation stores the policy unlocked (a change
+ *   held for approvers replaces a locked policy), `unfreezes`, whether it
+ *   also lifts the contract's freeze, and `inForce`, what is known of the
+ *   policy the change replaces;
  * - `unchecked`: the text is not shown, for `reason`; `policyHash` is the
  *   hash the vote signs, when the operation names one.
  */
 export type PolicyUpdateText =
-  | { status: 'verified'; policyJson: string; policyHash: string }
+  | {
+      status: 'verified';
+      policyJson: string;
+      policyHash: string;
+      unlocks: boolean;
+      unfreezes: boolean;
+      /**
+       * The operation names a version other than the chain's next one: a vote
+       * for it is a vote on another state of the wallet and never counts. Not
+       * voted for.
+       */
+      stale: boolean;
+      inForce: PolicyInForce;
+    }
   | { status: 'unchecked'; policyHash: string | null; reason: string };
+
+/**
+ * Whether an approver may vote for a change to a locked policy: its text and
+ * the policy in force both check out, and it is for the chain's next version.
+ * A vote is a decision on exactly that state of the wallet; anything this page
+ * cannot hold to the chain is not voted for (a reject stays possible).
+ */
+export function policyUpdateVotable(text: PolicyUpdateText): boolean {
+  return text.status === 'verified' && text.inForce.status === 'verified' && !text.stale;
+}
+
+/**
+ * The policy a change replaces, as an approver's page reads it: `verified`
+ * when the request's copy is the ciphertext on chain and an approved keystore
+ * stated its text — then whether it freezes the wallet, and whether the
+ * contract's own freeze is set (`contractFrozen`) and the version on chain
+ * (`version`), read in the same view call; `unchecked` with the reason
+ * otherwise.
+ */
+export type PolicyInForce =
+  | { status: 'verified'; frozen: boolean; contractFrozen: boolean; version: number }
+  | { status: 'unchecked'; reason: string };
+
+/**
+ * The policy in force for the wallet `walletPubkey`, from the request's
+ * `in_force`: its ciphertext must be the one the contract `contractId` holds
+ * now, read through the page's own RPC, and its text must carry an approved
+ * keystore's statement over that ciphertext. Never throws.
+ */
+async function checkPolicyInForce(
+  inForce: unknown,
+  expected: { contractId: string; walletPubkey: string; daoId: string; viewMethod: ViewMethod },
+): Promise<PolicyInForce> {
+  const unchecked = (reason: string): PolicyInForce => ({ status: 'unchecked', reason });
+  const carried = asObject(inForce);
+  if (!carried || typeof carried.encrypted_data !== 'string') return unchecked('the request does not carry the policy in force');
+  let onChain: Record<string, unknown> | null;
+  try {
+    onChain = asObject(
+      await expected.viewMethod({ contractId: expected.contractId, method: 'get_wallet_policy', args: { wallet_pubkey: expected.walletPubkey } }),
+    );
+  } catch (e) {
+    return unchecked(`the chain could not be read (${e instanceof Error ? e.message : String(e)}); reload the page`);
+  }
+  if (!onChain || typeof onChain.encrypted_data !== 'string') return unchecked('the chain holds no policy for this wallet');
+  if (onChain.encrypted_data !== carried.encrypted_data) {
+    return unchecked('the policy on chain is no longer the one this change was filed against, so a vote on it will not count');
+  }
+  let plaintext: string;
+  try {
+    plaintext = await verifyPolicyStatement(carried, {
+      daoId: expected.daoId,
+      walletPubkey: expected.walletPubkey,
+      encryptedData: onChain.encrypted_data,
+      viewMethod: expected.viewMethod,
+    });
+  } catch (e) {
+    return unchecked(e instanceof PolicyStatementRefused ? e.why : e instanceof Error ? e.message : String(e));
+  }
+  let document: Record<string, unknown> | null;
+  try {
+    document = asObject(JSON.parse(plaintext));
+  } catch {
+    return unchecked('its text is not JSON');
+  }
+  if (!document) return unchecked('its text is not a JSON object');
+  if (typeof onChain.version !== 'number') return unchecked('the chain answered the policy without its version');
+  return { status: 'verified', frozen: document.frozen === true, contractFrozen: onChain.frozen === true, version: onChain.version };
+}
 
 /**
  * Whether an approval is a change to a locked policy: by the type the request
@@ -1372,20 +1458,25 @@ export function isPolicyUpdate(requestType: unknown, op: Record<string, unknown>
  * here — from the page's own DAO, the operation's wallet, the SHA-256 of the
  * request's ciphertext and of this text, and the operation's `policy_hash` —
  * verifies under a key the DAO approves, through the page's own RPC. Anything
- * else is `unchecked`: the vote on the hash stays the approver's to cast.
+ * else is `unchecked`, and {@link policyUpdateVotable} keeps Approve off for it.
  */
 export async function checkPolicyUpdateText(params: {
   op: Record<string, unknown>;
   requestData: unknown;
   daoId: string;
+  /** The policy contract, read for the policy in force. */
+  contractId: string;
   viewMethod: ViewMethod;
 }): Promise<PolicyUpdateText> {
-  const { op, daoId, viewMethod } = params;
+  const { op, daoId, contractId, viewMethod } = params;
   const policyHash = typeof op.policy_hash === 'string' && /^[0-9a-f]{64}$/.test(op.policy_hash) ? op.policy_hash : null;
   const unchecked = (reason: string): PolicyUpdateText => ({ status: 'unchecked', policyHash, reason });
   if (op.kind !== 'policy_update') return unchecked('the operation you sign is not a policy update');
   if (!policyHash) return unchecked('the operation names no policy hash');
   if (typeof op.wallet_pubkey !== 'string') return unchecked('the operation names no wallet');
+  if (typeof op.locked !== 'boolean' || typeof op.unfreeze !== 'boolean' || !Number.isSafeInteger(op.version)) {
+    return unchecked('the operation does not say its lock, its unfreeze or its version');
+  }
   const request = asObject(params.requestData) ?? {};
   const { policy_json: policyJson, encrypted_data: encryptedData, keystore_public_key, policy_statement_signature } = request;
   if (typeof encryptedData !== 'string' || typeof policyJson !== 'string' || keystore_public_key === undefined || policy_statement_signature === undefined) {
@@ -1408,7 +1499,9 @@ export async function checkPolicyUpdateText(params: {
       e instanceof PolicyStatementRefused ? e.why : `${daoId} could not be read (${e instanceof Error ? e.message : String(e)}); reload the page`,
     );
   }
-  return { status: 'verified', policyJson, policyHash };
+  const inForce = await checkPolicyInForce(request.in_force, { contractId, walletPubkey: op.wallet_pubkey, daoId, viewMethod });
+  const stale = inForce.status === 'verified' && op.version !== inForce.version + 1;
+  return { status: 'verified', policyJson, policyHash, unlocks: op.locked === false, unfreezes: op.unfreeze === true, stale, inForce };
 }
 
 /** The members of a policy `encrypt-policy` takes from its request. */
@@ -1553,15 +1646,16 @@ export async function readPolicyOnChain(params: {
  * own RPC before any form is shown:
  *
  * - `none`: no policy; the connected account may store the first one;
- * - `owned`: a policy the connected account stored, with its ciphertext and
- *   whether it is `locked` (its next write needs its approvers' quorum);
+ * - `owned`: a policy the connected account stored, with its ciphertext,
+ *   whether it is `locked` (its next write needs its approvers' quorum) and
+ *   whether the contract's freeze is set (`frozen`);
  * - `blocked`: nothing is shown and nothing may be stored, for `reason`:
  *   the chain could not be read, or the policy is another account's
  *   (`storedBy`).
  */
 export type ChainPolicy =
   | { status: 'none' }
-  | { status: 'owned'; encryptedData: string; locked: boolean }
+  | { status: 'owned'; encryptedData: string; locked: boolean; frozen: boolean }
   | { status: 'blocked'; reason: string; storedBy: string | null };
 
 export async function readChainPolicy(params: {
@@ -1597,8 +1691,11 @@ export async function readChainPolicy(params: {
     }
     if (typeof onChain.encrypted_data !== 'string') return unread('the contract answered a policy with no ciphertext');
     if (typeof onChain.locked !== 'boolean') return unread('the contract answered a policy without saying whether it is locked');
+    if (typeof onChain.frozen !== 'boolean') return unread('the contract answered a policy without saying whether it is frozen');
   }
-  return onChain ? { status: 'owned', encryptedData: onChain.encrypted_data as string, locked: onChain.locked as boolean } : { status: 'none' };
+  return onChain
+    ? { status: 'owned', encryptedData: onChain.encrypted_data as string, locked: onChain.locked as boolean, frozen: onChain.frozen as boolean }
+    : { status: 'none' };
 }
 
 // ============================================================================
@@ -1631,6 +1728,11 @@ export interface PreparePolicyParams {
   viewMethod: ViewMethod;
   /** The page's own read of the chain ({@link readChainPolicy}): only a locked policy there makes a change wait for approvers. */
   chain: ChainPolicy;
+  /**
+   * The write also lifts the contract's freeze. Under a lock the approvers
+   * vote on it with the rest of the change, and the lock stays.
+   */
+  unfreeze: boolean;
 }
 
 /** The API answered that a change waits for the approvers of a locked policy the chain does not hold. */
@@ -1643,6 +1745,8 @@ export interface ApprovedPolicyWrite {
   walletSignature: string;
   version: number;
   locked: boolean;
+  /** The write also lifts the contract's freeze. Signed. */
+  unfreeze: boolean;
   /** Unix seconds; the contract refuses the signature after it. Signed. */
   validUntil: number;
 }
@@ -1670,6 +1774,8 @@ export type PreparePolicyResult =
       /** The wallet and the ciphertext that were verified: the released write must carry both. */
       walletPubkey: string;
       encryptedData: string;
+      /** Whether the change lifts the contract's freeze, as filed: the released write must say the same. */
+      unfreeze: boolean;
       /** The plaintext the keystore stated for `encryptedData`: the policy this change stores. */
       policyJson: string;
     };
@@ -1730,7 +1836,7 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
   const signResp = await fetch(`${coordinatorUrl}/wallet/v1/sign-policy`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
-    body: JSON.stringify({ encrypted_data: encryptedData, caller: callerAccountId }),
+    body: JSON.stringify({ encrypted_data: encryptedData, caller: callerAccountId, unfreeze: params.unfreeze }),
   });
   if (!signResp.ok) {
     const signErr = await signResp.json().catch(() => ({}));
@@ -1757,6 +1863,9 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
       );
     }
     assertStatedHash(signed.request_data?.policy_hash);
+    if (signed.request_data?.unfreeze !== params.unfreeze) {
+      throw new Error('Do not go on: the change filed with the approvers does not lift the freeze as this page asked. Nothing was stored.');
+    }
     return {
       pending: true,
       approvalId: String(signed.approval_id),
@@ -1764,6 +1873,7 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
       requiredApprovals: Number(signed.required_approvals ?? 0),
       walletPubkey,
       encryptedData,
+      unfreeze: params.unfreeze,
       policyJson: plaintext,
     };
   }
@@ -1772,13 +1882,17 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
   if (`ed25519:${signed.public_key_hex}` !== walletPubkey) {
     throw new Error('Do not go on: the signature is for another wallet than the one on this page. Nothing was sent.');
   }
+  if (signed.unfreeze !== params.unfreeze) {
+    throw new Error('Do not go on: the signature does not lift the freeze as this page asked. Nothing was sent.');
+  }
   const write: ApprovedPolicyWrite = {
     walletPubkey,
     encryptedData,
     walletSignature: signed.signature_hex,
-    // All three are inside the signature: the keystore's answer, never a value of our own.
+    // All four are inside the signature: the keystore's answer, never a value of our own.
     version: Number(signed.version),
     locked: Boolean(signed.locked),
+    unfreeze: signed.unfreeze === true,
     validUntil: Number(signed.valid_until),
   };
   return { pending: false, prepared: { write, depositYocto: await policyStorageDeposit(contractId, viewMethod, write) } };
@@ -1811,6 +1925,7 @@ export async function storePreparedPolicy(params: {
       wallet_signature: write.walletSignature,
       version: write.version,
       locked: write.locked,
+      unfreeze: write.unfreeze,
       valid_until: write.validUntil,
     },
     BigInt('100000000000000'),
@@ -1870,6 +1985,8 @@ export async function prepareApprovedPolicy(params: {
   contractId: string;
   walletPubkey: string;
   encryptedData: string;
+  /** Whether the change was filed to lift the contract's freeze. */
+  unfreeze: boolean;
   viewMethod: ViewMethod;
 }): Promise<
   | { status: 'pending_approval' }
@@ -1890,7 +2007,11 @@ export async function prepareApprovedPolicy(params: {
     return { status: 'failed', error: request.result?.error || `The request is ${request.status}` };
   }
   const result = request.result ?? {};
-  if (result.wallet_pubkey !== params.walletPubkey || result.encrypted_data !== params.encryptedData) {
+  if (
+    result.wallet_pubkey !== params.walletPubkey ||
+    result.encrypted_data !== params.encryptedData ||
+    result.unfreeze !== params.unfreeze
+  ) {
     return {
       status: 'failed',
       error: 'the released change is not the policy that was verified on this page when it was filed, so it was not taken',
@@ -1902,6 +2023,7 @@ export async function prepareApprovedPolicy(params: {
     walletSignature: String(result.wallet_signature),
     version: Number(result.version),
     locked: Boolean(result.locked),
+    unfreeze: result.unfreeze === true,
     validUntil: Number(result.valid_until),
   };
   if (write.validUntil * 1000 < Date.now()) {

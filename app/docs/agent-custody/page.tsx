@@ -498,25 +498,44 @@ export default function AgentCustodyPage() {
           chain itself.
         </p>
 
- <p className="text-foreground mb-4">
+ <p className="text-foreground mb-2">
  <strong>A locked policy.</strong> With <code className="bg-card-muted px-1 rounded">approval.locked</code> set, the policy is
-          changed only with its approvers&apos; quorum: every later write &mdash; including the one that clears the lock &mdash; and every
-          delete waits for the votes of the approvers the policy names, counted against its threshold, inside the TEE. The
-          controller alone can set the lock (a tightening) and cannot lift it, and is not one of its approvers: a lock that names
-          the controller among them is refused when it is stored, so the controller&apos;s own account has no vote (only
-          that exact account is refused: an approver account that holds the controller&apos;s key votes with it; a lock
-          already on chain keeps its approvers until its next write). The contract&apos;s freeze is the
-          controller&apos;s instant brake; under a lock it is lifted only by a policy change the quorum approves, and the lock stays. The policy&apos;s own{' '}
-          <code className="bg-card-muted px-1 rounded">frozen</code> freezes the wallet too, and under a lock setting it and lifting
-          it both wait for the quorum. Signing a
-          policy for a locked wallet answers <code className="bg-card-muted px-1 rounded">pending_approval</code>; once the
-          threshold is met the signature appears on the request and the controller sends it to the contract. An approver&apos;s
-          page shows the new policy&apos;s text only when the keystore&apos;s statement ties it to the hash the vote signs, and offers
-          Approve only when that text and the policy in force check out against the chain and the change is for the policy&apos;s
-          next version; otherwise it says why, and a reject is still possible. Votes are bound to the state of the policy they
-          were cast over: a write or a freeze after them leaves them counting for nothing. Every policy
-          write also carries a <code className="bg-card-muted px-1 rounded">version</code>, so a signature is good for one write.
+          changed only with its approvers&apos; quorum, counted inside the TEE.
         </p>
+        <ul className="list-disc list-inside text-foreground space-y-2 mb-4">
+          <li>
+            <strong>What waits for the quorum.</strong> Every later write, including the one that clears the lock, every delete,
+            and lifting the contract&apos;s freeze. The controller alone can set the lock (a tightening) and cannot lift it.
+          </li>
+          <li>
+            <strong>The approvers.</strong> The controller is not one of them: a lock that names the controller&apos;s account
+            among its approvers is refused when it is stored. Only that exact account is refused: an approver account that
+            holds the controller&apos;s key votes with it, so name approvers whose keys the controller&apos;s key does not reach.
+            A lock already on chain keeps its approvers until its next write.
+          </li>
+          <li>
+            <strong>Two freezes.</strong> The contract&apos;s freeze is the controller&apos;s instant brake. Under a lock the
+            controller cannot lift it alone: a policy change the quorum approves lifts it, and the lock stays. A controller
+            whose key is stolen freezes first; the thief can freeze again, which leaves the funds safe but stuck until the
+            key is replaced. The policy&apos;s own <code className="bg-card-muted px-1 rounded">frozen</code> freezes the wallet too,
+            and under a lock setting it and lifting it both wait for the quorum.
+          </li>
+          <li>
+            <strong>Filing an approved change.</strong> Signing a policy for a locked wallet answers 
+            <code className="bg-card-muted px-1 rounded">pending_approval</code>; once the threshold is met the signature appears on
+            the request and the controller sends it to the contract. File it within a day of the approval&apos;s end: the
+            signature carries <code className="bg-card-muted px-1 rounded">valid_until</code>, and the contract refuses it after. Every
+            policy write carries a <code className="bg-card-muted px-1 rounded">version</code>, so a signature is good for one write,
+            and a freeze or a write in between voids it.
+          </li>
+          <li>
+            <strong>The approver&apos;s page.</strong> It shows the new policy&apos;s text only when the keystore&apos;s statement
+            ties it to the hash the vote signs, and offers Approve only when that text and the policy in force check out
+            against the chain and the change is for the policy&apos;s next version; otherwise it says why, and a reject is still
+            possible. It says when a change unlocks the policy or lifts the controller&apos;s freeze. Votes are bound to the
+            state of the policy they were cast over: a write or a freeze after them leaves them counting for nothing.
+          </li>
+        </ul>
 
  <p className="text-foreground mb-4">
  <strong>Sponsored storage.</strong> Storing a policy takes a NEAR storage deposit, attached to{' '}
@@ -524,7 +543,7 @@ export default function AgentCustodyPage() {
           pays it for the owner &mdash; a relayer, or an app that funds the owner&apos;s account &mdash; the owner names that
           payer in <code className="bg-card-muted px-1 rounded">storage_refund_to</code> when the policy is created. Every
           refund of the deposit then goes to the payer: the excess at creation, the difference when the policy shrinks, and
-          the deposit held when it is deleted (the version record charged with the first policy is not refunded). The owner still updates, freezes and deletes the policy as before, but
+          the deposit held when it is deleted (the version record charged with the first policy is not refunded). The owner still updates, freezes and deletes the policy as its controller, but
           cannot change where the deposit goes; only the payer can, with{' '}
  <code className="bg-card-muted px-1 rounded">set_storage_refund_to</code>, for example to hand it to the owner. A payer
           can only be named when the policy is created.{' '}
@@ -797,7 +816,7 @@ Approver 2: Signs approval via NEAR wallet (dashboard)
             <tbody>
  <tr className="border-b">
  <td className="px-4 py-2 font-semibold">The owner <span className="font-normal text-muted-foreground">(the NEAR account that stored the policy)</span></td>
- <td className="px-4 py-2 text-foreground">only if also an approver</td>
+ <td className="px-4 py-2 text-foreground">only if also an approver, and never under a lock</td>
  <td className="px-4 py-2 text-foreground">&#10003; (a locked policy: only with the approvers&apos; quorum)</td>
  <td className="px-4 py-2 text-foreground">&#10003;</td>
               </tr>
@@ -1856,7 +1875,7 @@ curl -H "Authorization: Bearer wk_derived_key_here" \\
  <h3 className="font-semibold text-foreground">Agent compromise recovery</h3>
  <p className="text-sm text-foreground">
               If the agent&apos;s API key is compromised: (1) freeze the wallet from the dashboard (instant), (2) revoke the API key,
-              (3) create a new API key, (4) transfer funds to a new wallet if needed. The private key itself is never exposed &mdash; there is nothing to rotate.
+              (3) create a new API key, (4) transfer funds to a new wallet if needed. Under a locked policy the owner cannot lift that freeze alone: the approvers&apos; quorum lifts it with a policy change, and the funds move after that. The private key itself is never exposed &mdash; there is nothing to rotate.
             </p>
           </div>
         </div>

@@ -1103,6 +1103,11 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
                     You freeze the wallet alone; under the lock a freeze is lifted by a change the approvers approve,
                     and the lock stays.
                   </span>
+                  <span className="mt-1 block text-xs text-muted-foreground">
+                    Without the lock, the key of your account alone replaces this policy: whoever holds it decides
+                    everything about this wallet. An approver can be a second key of your own on another device (a
+                    Ledger, a passkey on a phone), as long as the key of this account does not reach it.
+                  </span>
                 </span>
               </label>
             </div>

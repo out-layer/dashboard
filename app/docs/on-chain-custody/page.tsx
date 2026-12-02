@@ -75,11 +75,11 @@ const MODES: React.ReactNode[][] = [
 const HOLDERS: React.ReactNode[][] = [
   ['Agent', 'its Ed25519 key: it signs the agent’s requests to the API and the agent’s half of every move', 'move nothing'],
   ['Enclave (Intel TDX)', 'nothing at rest; it derives its key for a wallet contract when it signs', 'move nothing out of the wallet contract'],
-  ['Owner account', 'the right to store the policy, approve, freeze and start an exit', 'move nothing out of the wallet contract before an exit completes'],
+  ['Owner account', 'the right to store the policy, freeze and start an exit; approve while the policy is not locked', 'move nothing out of the wallet contract before an exit completes'],
   ['Wallet contract', 'the agent’s main balance; the pair of public keys in its state', 'nothing: it executes a request that carries both signatures'],
   [
     'The account’s own NEAR access keys',
-    'one key of the owner’s by default; none, if the owner removed them at setup',
+    'none on a 0s account or a sub-account the setup made; the owner’s own keys when the agent’s account is the owner account',
     'everything on the account, past both signatures and past the policy',
   ],
   [
@@ -160,7 +160,7 @@ const COMPROMISE: React.ReactNode[][] = [
   ],
   [
     'The agent’s machine',
-    'The agent’s key. Every operation still passes the enclave’s policy; the owner freezes the wallet, sets up another agent on another account and moves the assets there',
+    'The agent’s key. Every operation still passes the enclave’s policy; the owner freezes the wallet, sets up another agent on another account and moves the assets there. Under a lock the owner cannot lift that freeze alone: the approvers’ quorum lifts it with a policy write that carries unfreeze, and the assets move after that',
   ],
   ['A prompt injection into the agent', 'An operation request, which the enclave judges by the policy'],
   [
@@ -169,7 +169,7 @@ const COMPROMISE: React.ReactNode[][] = [
   ],
   [
     'The owner account’s key',
-    'The agent’s key, by the setup’s signature. With a locked policy: what the policy allows as it stands, since a change of policy and an exit both need the approvers. Without a lock the owner’s key is the whole authority',
+    'The agent’s key, by the setup’s signature. Under a lock: what the policy allows as it stands. A policy change, lifting the owner’s freeze and an exit need the approvers, and the owner’s account is not one of them. An approver account that holds the owner’s key votes with the thief. The owner freezes at once; the thief can freeze again, which leaves the funds safe but stuck. If the thief removes the owner’s keys first, there is no brake. Without a lock the owner’s key is the whole authority',
   ],
   [
     'An access key of the wallet contract’s account, where the owner kept one',
@@ -300,13 +300,13 @@ const setup = await openSetup(options);
             agent&rsquo;s keys; or a sub-account of theirs created for the agent with 0.5 NEAR for its storage (the page offers{' '}
             <C>agent.&lt;owner&gt;</C>), or the owner account itself.
           </li>
-          <li>For a sub-account, chooses what happens to the account&rsquo;s own keys (below).</li>
           <li>Signs one message. The agent&rsquo;s key follows from the signature; the page checks it and sends it nowhere but sealed to the agent.</li>
           <li>
             Installs the wallet contract. The owner&rsquo;s wallet signs one plain transaction: a transfer to the page&rsquo;s
-            one-time key for a <C>0s</C> account, the creation of the sub-account, or one key added to the owner&rsquo;s own account
-            for this step alone. The page then points the account at the published
-            build by its code hash (no code is uploaded), initialises it with the pair of keys and removes its own key; for a <C>0s</C> account it closes the one-time key&rsquo;s account back to the owner.
+            one-time key for a <C>0s</C> account, the creation of the sub-account, or the install itself on the owner&rsquo;s own account. For a
+            sub-account the page then points the account at the published build by its code hash (no code is uploaded),
+            initialises it with the pair of keys and removes the owner&rsquo;s key and its own in the same transaction; for a{' '}
+            <C>0s</C> account it closes the one-time key&rsquo;s account back to the owner.
           </li>
           <li>Hands the agent the signature and the key that made it, sealed to the agent&rsquo;s one-time key. OutLayer carries them sealed and cannot open them.</li>
           <li>
@@ -316,21 +316,10 @@ const setup = await openSetup(options);
         </ol>
         <p className="text-foreground mb-2">
           A NEAR account&rsquo;s own access key acts on the account directly: it moves the balance and replaces the code with no
-          signature of the agent or of the enclave, and no policy applies to it. For a sub-account the owner chooses:
+          signature of the agent or of the enclave, and no policy applies to it. A <C>0s</C> account never has one, and a
+          sub-account the setup makes is left with none: nothing moves there without the agent&rsquo;s signature and the
+          enclave&rsquo;s, and the owner alone acts on it only through the owner&rsquo;s exit, after its window.
         </p>
-        <Table
-          head={['Choice', 'What it means']}
-          rows={[
-            [
-              'Keep the owner’s key on it (the default)',
-              'The owner acts on the account at any time with their own wallet. Whoever holds that key moves everything on the account at once, and no policy applies to it.',
-            ],
-            [
-              'Remove every key from it',
-              'Nothing moves without the agent’s signature and the enclave’s. The owner alone acts on it only through the owner’s exit, after its window. It cannot be undone.',
-            ],
-          ]}
-        />
         <p className="text-sm text-muted-foreground mb-4">
           With the owner account itself as the agent&rsquo;s account, the owner&rsquo;s key stays on it. While the owner holds a key of
           the account, the setup is undone from the owner&rsquo;s own wallet: another contract deployed on the account, or the account
@@ -467,13 +456,14 @@ if (state.status === 'pending_approval') {
             has one prepared request at a time, so that is one request at most.
           </li>
           <li>
-            <strong>Two freezes.</strong> <C>freeze_wallet</C> on the policy contract is the owner&rsquo;s instant brake, set by
-            the owner&rsquo;s account alone. <C>unfreeze_wallet</C> lifts it from the same account, except while the policy is
-            locked: then a policy change filed with <C>&quot;unfreeze&quot;: true</C> on <C>sign-policy</C> lifts it, which the approvers&rsquo; quorum approves, and the lock stays. The policy&rsquo;s own <C>frozen</C> stops new
-            requests the same way and is part of the policy, so on a locked policy setting it and lifting it wait for the quorum.
-            The owner has no vote in it: a lock that names the account storing it among its approvers is
-            refused when it is stored (a lock already on chain keeps its approvers until its next write). While either
-            is set, nothing is prepared (<C>403 wallet_frozen</C>).
+            <strong>Two freezes.</strong> <C>freeze_wallet</C> on the policy contract is the owner&rsquo;s instant brake: one
+            transaction from the owner account. <C>unfreeze_wallet</C> lifts it, except under a lock: then only a policy write
+            filed with <C>&quot;unfreeze&quot;: true</C> on <C>sign-policy</C> and approved by the quorum lifts it, and the lock
+            stays. A freeze moves the policy&rsquo;s version on, which voids every policy signature made before it, and votes on
+            a change are bound to the state of the policy on chain, so any later write or freeze voids them. The policy&rsquo;s
+            own <C>frozen</C> is part of the policy: under a lock, setting or clearing it needs the quorum. The account that
+            stores a lock is never among its approvers. While either freeze holds, nothing is prepared (
+            <C>403 wallet_frozen</C>).
           </li>
           <li>
             <strong>A wallet has one prepared request at a time.</strong> While another operation was handed the enclave&rsquo;s half,
@@ -548,6 +538,33 @@ if (state.status === 'pending_approval') {
       <section id="compromise" className="mb-10 scroll-mt-4">
         <AnchorHeading id="compromise">What a compromise reaches</AnchorHeading>
         <Table head={['What is compromised', 'What it reaches']} rows={COMPROMISE} />
+        <h4 className="text-lg font-semibold mt-4 mb-2">The owner&rsquo;s key is stolen: without a lock, with a lock, and what a delay would add</h4>
+        <ul className="list-disc list-inside text-foreground space-y-2 mb-4">
+          <li>
+            <strong>Without a lock</strong> the owner&rsquo;s key is the whole authority over the policy: one transaction replaces
+            it. The lock is the owner&rsquo;s choice, because it needs approvers who are not the owner and cannot be undone without
+            them: a policy locked under approvers who are gone stays locked, and a freeze under it stays.
+          </li>
+          <li>
+            <strong>With a lock</strong> a change of the policy, its unlock, its delete, lifting the owner&rsquo;s freeze and the
+            owner&rsquo;s exit need the approvers&rsquo; quorum, and the owner&rsquo;s account has no vote. The owner freezes in one
+            transaction; the stolen key gets what the policy allows until the freeze lands. The approvers must be keys the
+            owner&rsquo;s key does not reach, which nothing checks. The thief can freeze again, which leaves the funds safe but
+            stuck. A thief who removes the owner&rsquo;s keys first leaves no brake. A wallet contract on the owner&rsquo;s own
+            account is under that account&rsquo;s keys.
+          </li>
+          <li>
+            <strong>An owner alone</strong> locks the policy under a second key of their own on another device: a Ledger, or
+            a passkey on a phone. The stolen key then changes nothing without that device, and nothing waits. The second key
+            must be one the first does not reach; nothing checks that.
+          </li>
+          <li>
+            <strong>A delay on the owner&rsquo;s actions</strong> would turn &ldquo;at once&rdquo; into &ldquo;after N days unless
+            cancelled&rdquo; with no second key. It holds only while the owner learns of the change over a channel the thief does
+            not control and answers within the delay; the key that cancels is the stolen one; and every change the owner wants
+            waits the same days. A lock decides up front with a key the thief lacks. The policy has no delay rule.
+          </li>
+        </ul>
       </section>
 
       <section id="reference" className="mb-10 scroll-mt-4">

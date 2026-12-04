@@ -662,14 +662,12 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
             returns false even though the vault was once verified.
           </li>
           <li>
- <strong>TEE worker rotation:</strong> the vault contract caps
-            registered TEE keys at 32. Each keystore-worker upgrade
- registers a new key via <code>propose_tee_key</code>            (permissionless, but the contract&rsquo;s callback
- cross-checks <code>keystore-dao.is_keystore_approved</code>
-            before committing — non-approved adds are rolled back).
-            Parents can retire stale keys with <code>clear_unused_tee_keys(vec![pubkey, ...])</code>            (parent-only; typo-guarded — panics on unknown keys).
- <code>finalize_recovery</code> deletes the entire registered
-            set atomically as part of the atomic key-swap.
+ <strong>One TEE key:</strong> a vault of the current version holds a single TEE key, the
+            one its deploy installs, and no method adds another while the
+            vault is locked. A keystore upgrade changes nothing on the
+            vault: every approved build derives the same key.
+ <code>finalize_recovery</code> deletes it as part of the atomic
+            key-swap.
           </li>
         </ul>
       </section>

@@ -655,14 +655,6 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
             way you monitor a hot wallet.
           </li>
           <li>
- <strong>Race-attack protection:</strong> a malicious customer
-            who tries to also-derive the per-vault master with a backup
-            key sneaked into the deploy is detected by the OutLayer
-            monitor (Phase 8) and banned automatically. The DAO ban
- applies retroactively — view-call <code>is_vault_verified </code>
-            returns false even though the vault was once verified.
-          </li>
-          <li>
  <strong>One TEE key:</strong> a vault of the current version holds a single TEE key, the
             one its deploy installs, and no method adds another while the
             vault is locked. A keystore upgrade changes nothing on the

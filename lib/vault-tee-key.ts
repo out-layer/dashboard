@@ -27,3 +27,24 @@ export function teeKeyWarnings(
   }
   return warnings;
 }
+
+/**
+ * The TEE-key check as a verdict. `derived` is the keystore's key for the
+ * vault, or the reason it could not be read: a key that could not be compared
+ * is not a key that matched.
+ */
+export function teeKeyCheck(
+  derived: { key: string } | { error: string },
+  unlocked: boolean,
+  teeKeys: string[],
+  initialTeeKey: string | null,
+): { ok: boolean; warnings: string[] } {
+  if ('error' in derived) {
+    return {
+      ok: false,
+      warnings: [`the keystore's key for this vault could not be read (${derived.error}); the TEE key was not compared`],
+    };
+  }
+  const warnings = teeKeyWarnings(unlocked, teeKeys, initialTeeKey, derived.key);
+  return { ok: warnings.length === 0, warnings };
+}

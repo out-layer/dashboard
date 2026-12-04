@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { teeKeyWarnings } from '../lib/vault-tee-key.ts';
+import { teeKeyCheck, teeKeyWarnings } from '../lib/vault-tee-key.ts';
 
 const KEY = 'ed25519:FbGkzT6Q4pQcNmvGihsn8xeRJKKsG44Ssj9mCvFC4359';
 const OTHER = 'ed25519:9ZrDj9Nwcay9FeQmarrWmJQSZNVCU5eDdQqvYAAcxEo5';
@@ -36,4 +36,16 @@ test('a vault with no request_master key is named', () => {
 
 test('an unlocked vault is held to no TEE key', () => {
   assert.deepEqual(teeKeyWarnings(true, [], null, KEY), []);
+});
+
+test('a key that could not be read is not a key that matched', () => {
+  const c = teeKeyCheck({ error: 'HTTP 503' }, false, [KEY], KEY);
+  assert.equal(c.ok, false);
+  assert.match(c.warnings[0], /was not compared/);
+});
+
+test('the verdict follows the comparison', () => {
+  assert.deepEqual(teeKeyCheck({ key: KEY }, false, [KEY], KEY), { ok: true, warnings: [] });
+  assert.equal(teeKeyCheck({ key: KEY }, false, [KEY, OTHER], KEY).ok, false);
+  assert.equal(teeKeyCheck({ key: '' }, false, [KEY], KEY).ok, false);
 });

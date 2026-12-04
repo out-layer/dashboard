@@ -15,7 +15,7 @@ import { actionCreators, GlobalContractIdentifier } from '@near-js/transactions'
 import { PublicKey } from '@near-js/crypto';
 
 import { getCoordinatorApiUrl, type NetworkType } from './api';
-import { teeKeyWarnings } from './vault-tee-key';
+import { teeKeyCheck } from './vault-tee-key';
 
 // ─── Base58 (NEAR `Base58CryptoHash` form) ───────────────────────────────
 //
@@ -682,16 +682,6 @@ export async function verifyVault(
     if (state.unlocked) {
       warnings.push('vault is UNLOCKED — parent has post-recovery key authority');
     }
-    // `registered_tee_keys` is the explicit DAO-gated allow-list
-    // populated by `propose_tee_key`. The INITIAL TEE function-call
-    // key from the atomic deploy lives only on the access-key list
-    // (check below), not in this vec, so an empty vec right after
-    // init is the normal state. Only flag it once the parent has
-    // unlocked the vault — at that point we expect at least one
-    // registered key, otherwise there's no path back into the TEE.
-    if (state.registered_tee_keys.length === 0 && state.unlocked) {
-      warnings.push('vault is unlocked but has no registered TEE keys');
-    }
     if (state.recovery) {
       warnings.push(`recovery in progress (${state.recovery.trigger})`);
     }
@@ -752,18 +742,13 @@ export async function verifyVault(
           k.permission.method_names[0] === 'request_master',
       )
       .map((k) => k.public_key);
-    try {
-      const expected = await deriveVaultTeeKey(network, vaultId);
-      const mismatches = teeKeyWarnings(state.unlocked, teeKeys, state.initial_tee_key, expected);
-      teeKeyOk = mismatches.length === 0;
-      warnings.push(...mismatches);
-    } catch (e) {
-      // A key that could not be compared is not a key that matched.
-      teeKeyOk = false;
-      warnings.push(
-        `the keystore's key for this vault could not be read (${(e as Error).message}); the TEE key was not compared`,
-      );
-    }
+    const derived = await deriveVaultTeeKey(network, vaultId).then(
+      (key) => ({ key }),
+      (e: Error) => ({ error: e.message }),
+    );
+    const check = teeKeyCheck(derived, state.unlocked, teeKeys, state.initial_tee_key);
+    teeKeyOk = check.ok;
+    warnings.push(...check.warnings);
   }
 
   const safe =

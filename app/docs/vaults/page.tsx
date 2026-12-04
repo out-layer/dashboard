@@ -270,7 +270,7 @@ outlayer vault init --name treasury --exit-window 7d`}
  <li>One transaction, five actions: <code>CreateAccount</code>{' + '}<code>Transfer 1 NEAR</code>{' + '}<code>UseGlobalContract(code_hash)</code>{' + '}<code>new(parent, keystore_dao, mpc_contract, initial_tee_pubkey, initial_exit_window)</code>{' + '}<code>AddKey(tee_pubkey, FCAK on vault.request_master)</code>.</li>
           <li>
  CLI/dashboard calls <code>POST /customer/register</code>            on the coordinator. The coordinator forwards to the
-            keystore-worker, which independently re-runs the five RPC
+            keystore-worker, which runs its own
             verification checks and signs <code>mark_vault_verified</code> on the DAO so the vault
  lands in <code>keystore-dao.verified_vaults</code>. <strong>No
             API key is minted at this step</strong> — vault init is
@@ -591,8 +591,8 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
  <AnchorHeading id="verify">End-user verification</AnchorHeading>
  <p className="mb-3">
           Anyone can verify a vault&rsquo;s state without deploying or
-          signing anything. The CLI runs five defense-in-depth
-          checks against on-chain state:
+          signing anything. The CLI runs six checks: five against on-chain state, and
+          one against the key the keystore derives for the vault:
         </p>
         <SyntaxHighlighter language="bash" style={vscDarkPlus}>
 {`outlayer vault verify vault.alice.near`}
@@ -603,6 +603,7 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
  <li><code>vault.get_state()</code> matches the network&rsquo;s expected keystore_dao + mpc_contract ids and is not unlocked.</li>
  <li>The on-chain access keys are bounded and TEE-only — no full-access key, no out-of-scope FCAK.</li>
  <li><code>registered_tee_keys</code> is a subset of the account&rsquo;s access keys.</li>
+ <li>While the vault is locked it holds one <code>request_master</code> key, that key is the one the keystore derives for the vault, and <code>initial_tee_key</code> names it.</li>
         </ol>
  <p className="text-sm text-muted-foreground mt-3">
  Red flags: vault is <strong>banned</strong> (<code>is_vault_verified</code> returns false even after

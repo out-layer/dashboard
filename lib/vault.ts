@@ -15,6 +15,7 @@ import { actionCreators, GlobalContractIdentifier } from '@near-js/transactions'
 import { PublicKey } from '@near-js/crypto';
 
 import { getCoordinatorApiUrl, type NetworkType } from './api';
+import { teeKeyWarnings } from './vault-tee-key';
 
 // ─── Base58 (NEAR `Base58CryptoHash` form) ───────────────────────────────
 //
@@ -738,12 +739,40 @@ export async function verifyVault(
     }
   }
 
+  // While the vault is locked, its one `request_master` key is the key the
+  // keystore derives for it, and `initial_tee_key` names the same one.
+  let teeKeyOk = true;
+  if (state) {
+    const teeKeys = accessKeys
+      .filter(
+        (k) =>
+          k.permission.kind === 'FunctionCall' &&
+          k.permission.receiver_id === vaultId &&
+          k.permission.method_names.length === 1 &&
+          k.permission.method_names[0] === 'request_master',
+      )
+      .map((k) => k.public_key);
+    try {
+      const expected = await deriveVaultTeeKey(network, vaultId);
+      const mismatches = teeKeyWarnings(state.unlocked, teeKeys, state.initial_tee_key, expected);
+      teeKeyOk = mismatches.length === 0;
+      warnings.push(...mismatches);
+    } catch (e) {
+      // A key that could not be compared is not a key that matched.
+      teeKeyOk = false;
+      warnings.push(
+        `the keystore's key for this vault could not be read (${(e as Error).message}); the TEE key was not compared`,
+      );
+    }
+  }
+
   const safe =
     isVerified &&
     badKeys === 0 &&
     !!state &&
     !state.unlocked &&
-    codeHashApproved === true;
+    codeHashApproved === true &&
+    teeKeyOk;
 
   if (BigInt(info.amountYocto) < VAULT_LOW_BALANCE_YOCTO) {
     warnings.push(

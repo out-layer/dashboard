@@ -9,9 +9,9 @@ export type NetworkType = 'testnet' | 'mainnet';
  */
 function getNearRpcUrl(network: NetworkType): string {
   if (network === 'mainnet') {
-    return process.env.NEXT_PUBLIC_MAINNET_RPC_URL || 'https://rpc.mainnet.near.org';
+    return process.env.NEXT_PUBLIC_MAINNET_RPC_URL || 'https://rpc.mainnet.fastnear.com';
   }
-  return process.env.NEXT_PUBLIC_TESTNET_RPC_URL || 'https://rpc.testnet.near.org';
+  return process.env.NEXT_PUBLIC_TESTNET_RPC_URL || 'https://rpc.testnet.fastnear.com';
 }
 
 /**

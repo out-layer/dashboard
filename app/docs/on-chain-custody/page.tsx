@@ -167,7 +167,7 @@ const COMPROMISE: React.ReactNode[][] = [
   ['A prompt injection into the agent', 'An operation request, which the enclave judges by the policy'],
   [
     'A setup link',
-    'The right to name this wallet’s wallet contract once, within 24 hours, and only as the 0s address of a fresh wallet contract on an approved build, the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. A holder who finishes first with a 0s contract of their own agent key acts as the agent, within the owner’s policy, until the owner finishes a new setup. The link ends when the setup is finished. The owner’s signature is sealed with X-Wing (ML-KEM-768 and X25519) and opens with the agent’s one-time key alone',
+    'For a wallet with no wallet contract yet, the right to name one once, within 24 hours, and only as the 0s address of a fresh wallet contract on an approved build, the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. A holder who finishes first with a 0s contract of their own agent key acts as the agent, within the owner’s policy, until the owner finishes a new setup. The link ends when the setup is finished. A wallet that has a wallet contract is not moved by a link alone: its setup needs the owner’s signature of the hand-over. The owner’s signature is sealed with X-Wing (ML-KEM-768 and X25519) and opens with the agent’s one-time key alone',
   ],
   [
     'The owner account’s key',
@@ -275,7 +275,8 @@ export default function OnChainCustodyPage() {
           <li>
             <strong>The agent&rsquo;s key</strong> is derived from one signature of the owner&rsquo;s own key over a fixed message
             that names the owner account and the wallet. The owner&rsquo;s wallet makes the same signature again on request, so the
-            key needs no backup. Whoever is given that signature holds the agent&rsquo;s key: it is signed on app.outlayer.ai only.
+            key needs no backup. Whoever is given that signature holds the agent&rsquo;s key: the message asks the owner to sign it on
+            app.outlayer.ai only, and any site can ask a wallet for it, so the owner signs it nowhere else.
           </li>
           <li>
             <strong>The wallet contract has no extension</strong> and takes no other signer. The enclave reads the account&rsquo;s
@@ -315,10 +316,11 @@ const setup = await openSetup(options);
 //                   The link's "to" is its SHA3-256: the owner's page seals to no other key`}
         </SyntaxHighlighter>
         <p className="text-sm text-muted-foreground mt-1 mb-4">
-          The wallet has to have an owner. Opening a setup again ends the earlier link. The link ends when the setup is finished. Whoever
-          holds it can name this wallet&rsquo;s wallet contract once, and only as the <C>0s</C> address of a fresh wallet contract on
+          The wallet has to have an owner. Opening a setup again ends the earlier link. The link ends when the setup is finished. For a wallet
+          with no wallet contract yet, whoever holds it can name one once, and only as the <C>0s</C> address of a fresh wallet contract on
           an approved build, the owner account or a sub-account of it; an account is taken only when its pair of key hashes on chain holds
-          this wallet&rsquo;s enclave key.
+          this wallet&rsquo;s enclave key. A wallet that has a wallet contract is set up again only with the owner&rsquo;s signature
+          of the hand-over as well (<C>owner_signature</C>), which the page asks for with its own button.
         </p>
 
         <h4 className="text-lg font-semibold mt-2 mb-2">2. The owner finishes it</h4>

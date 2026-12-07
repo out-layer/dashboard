@@ -62,8 +62,8 @@ const getNetworkConfig = (network: NetworkType) => ({
     ? process.env.NEXT_PUBLIC_TESTNET_CONTRACT_ID || 'outlayer.testnet'
     : process.env.NEXT_PUBLIC_MAINNET_CONTRACT_ID || 'outlayer.near',
   rpcUrl: network === 'testnet'
-    ? process.env.NEXT_PUBLIC_TESTNET_RPC_URL || 'https://rpc.testnet.near.org'
-    : process.env.NEXT_PUBLIC_MAINNET_RPC_URL || 'https://rpc.mainnet.near.org',
+    ? process.env.NEXT_PUBLIC_TESTNET_RPC_URL || 'https://rpc.testnet.fastnear.com'
+    : process.env.NEXT_PUBLIC_MAINNET_RPC_URL || 'https://rpc.mainnet.fastnear.com',
   stablecoin: {
     contract: network === 'testnet'
       ? process.env.NEXT_PUBLIC_TESTNET_STABLECOIN_CONTRACT || 'usdc.fakes.testnet'

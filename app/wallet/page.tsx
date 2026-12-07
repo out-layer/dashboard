@@ -892,6 +892,12 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
             The text the keystore encrypted and stated for this wallet when the change was filed. It cannot be edited: to
             store something else, abandon this change and file another.
           </p>
+          {approvedPrepared && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Your wallet signs one transaction that stores the approved policy on chain. It holds{' '}
+              {depositNear(approvedPrepared.depositYocto)} NEAR as the policy&apos;s storage, which comes back to you when the policy is deleted.
+            </p>
+          )}
           <div className="mt-3 flex flex-wrap gap-3">
             {approvedPrepared ? (
               <button
@@ -900,7 +906,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
                 disabled={submitting}
                 className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
-                {submitting ? 'Waiting for your wallet…' : `Sign: store the approved policy${pendingWrite.unfreeze ? ' and lift the freeze' : ''} (${depositNear(approvedPrepared.depositYocto)} NEAR deposit)`}
+                {submitting ? 'Waiting for your wallet…' : `Sign and store the approved policy${pendingWrite.unfreeze ? ', lifting the freeze' : ''}`}
               </button>
             ) : (
               <button
@@ -1345,6 +1351,12 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
             {(policyProblem || prepareError) && (
               <p className="mb-3 text-sm text-destructive-text">{policyProblem || prepareError}</p>
             )}
+            {ready && (
+              <p className="mb-2 text-xs text-muted-foreground">
+                Your wallet signs one transaction that stores the policy on chain. It holds {depositNear(ready.depositYocto)} NEAR as the
+                policy&apos;s storage, which comes back to you when the policy is deleted.
+              </p>
+            )}
             {ready ? (
               <button
                 type="button"
@@ -1352,7 +1364,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
                 disabled={submitting}
                 className="w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
-                {submitting ? 'Waiting for your wallet…' : `Sign: store the policy (${depositNear(ready.depositYocto)} NEAR deposit)`}
+                {submitting ? 'Waiting for your wallet…' : "Sign and store the policy"}
               </button>
             ) : (
               <button

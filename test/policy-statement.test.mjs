@@ -344,7 +344,7 @@ const UNLOCKED = { status: 'owned', encryptedData: OTHER_CIPHERTEXT, locked: fal
 const prepare = (viewMethod, policy = built, chainRead = NO_POLICY, unfreeze = false) =>
   preparePolicyWrite({
     coordinatorUrl: COORDINATOR,
-    apiKey: 'wk_test',
+    credential: { bearer: 'wk_test' },
     walletId: 'wallet-1',
     policyJsonText: JSON.stringify(policy),
     contractId: 'outlayer.testnet',
@@ -444,7 +444,7 @@ test('a change its approvers released is taken only with the ciphertext that was
     withFetch(api({ '/wallet/v1/requests/r-1': released(result) }).fetch, () =>
       prepareApprovedPolicy({
         coordinatorUrl: COORDINATOR,
-        apiKey: 'wk_test',
+        credential: { bearer: 'wk_test' },
         requestId: filed.requestId,
         contractId: 'outlayer.testnet',
         walletPubkey: filed.walletPubkey,
@@ -491,7 +491,7 @@ test('a change that waits for approvers is refused unless the chain holds the po
 // ── A stored policy is shown only as the chain holds it ──────────────────────
 
 const read = (viewMethod, owner = 'alice.testnet') =>
-  readPolicyOnChain({ coordinatorUrl: COORDINATOR, apiKey: 'wk_test', daoId: vector.dao, contractId: 'outlayer.testnet', walletPubkey: vector.wallet, owner, viewMethod });
+  readPolicyOnChain({ coordinatorUrl: COORDINATOR, credential: { bearer: 'wk_test' }, daoId: vector.dao, contractId: 'outlayer.testnet', walletPubkey: vector.wallet, owner, viewMethod });
 
 test("a stored policy is read from the page's own view of the contract, under the keystore's statement", async () => {
   const onChain = { owner: 'alice.testnet', encrypted_data: CIPHERTEXT, frozen: false };
@@ -626,7 +626,7 @@ test('the members of the document are checked before encrypt-policy is asked, an
 
 test('a handoff link keeps its key only for a wallet whose chain read stands', () => {
   const load = body(WALLET_PAGE, '// A run starts from nothing', '\n    return () => {');
-  const keep = load.indexOf("if (searchParams.get('key') && (onChain.status === 'none' || onChain.status === 'owned')) {");
+  const keep = load.indexOf("if (apiKey && searchParams.get('key') && (onChain.status === 'none' || onChain.status === 'owned')) {");
   assert.ok(keep > 0, 'the handoff key is kept without the chain read standing');
   assert.ok(load.indexOf('await readChainPolicy({') < keep, 'the key is kept before the chain is read');
   assert.equal([...load.matchAll(/saveWalletKey\(/g)].length, 1);

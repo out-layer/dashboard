@@ -112,7 +112,7 @@ function ApprovalDetailContent() {
       const policy = walletKey
         ? await readPolicyOnChain({
             coordinatorUrl,
-            apiKey: walletKey,
+            credential: { bearer: walletKey },
             daoId: getVaultNetworkConfig(network).keystoreDaoId,
             contractId,
             walletPubkey: data.wallet_pubkey,

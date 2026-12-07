@@ -130,7 +130,7 @@ test('a storage deposit the contract does not answer stops the store, and is nev
     withFetch(api({ '/wallet/v1/requests/r-1': released }).fetch, () =>
       prepareApprovedPolicy({
         coordinatorUrl: COORDINATOR,
-        apiKey: 'wk_test',
+        credential: { bearer: 'wk_test' },
         requestId: 'r-1',
         contractId: 'outlayer.testnet',
         walletPubkey: WALLET,
@@ -217,7 +217,8 @@ test('a wallet other than the one this browser saved the key for is refused befo
 });
 
 test('nothing read for one key or account survives into the next', () => {
-  assert.ok(PAGE.includes('<AgentPolicy key={apiKey} apiKey={apiKey} />'), 'the policy view is not keyed by the API key');
+  assert.ok(PAGE.includes('<AgentPolicy key={apiKey} apiKey={apiKey} credential={{ bearer: apiKey }} />'), 'the policy view is not keyed by the API key');
+  assert.ok(PAGE.includes('<AgentPolicy key={`owner:${ownerWallet}`} apiKey={null}'), "an owner's wallet view is not keyed by the wallet");
   const reset = body(PAGE, '// A run starts from nothing', 'try {');
   for (const setter of ['setLoading(true)', 'setChain(null)', 'setExistingPolicy(null)', 'setStoredPolicy(null)', 'setPendingWrite(null)', 'setStored(false)', 'setWalletInfo(null)']) {
     assert.ok(reset.includes(setter), `a load run does not start with ${setter}`);

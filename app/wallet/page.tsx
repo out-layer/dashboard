@@ -13,6 +13,8 @@ import {
   storePreparedPolicy,
   preparedWriteIsFresh,
   readVerifiedPolicy,
+  credentialHeaders,
+  type WalletCredential,
   readChainPolicy,
   holdsWrite,
   notStoredReason,
@@ -47,6 +49,9 @@ import { useApiKeyHash } from '@/hooks/useApiKeyHash';
 import { usePolicyForm } from '@/hooks/usePolicyForm';
 import { PageHeader } from '@/components/ui/page-header';
 import { RequireWallet } from '@/components/ui/require-wallet';
+import { OwnerSignIn } from '@/components/wallet/OwnerSignIn';
+import { ownerWallets } from '@/lib/owner-wallets';
+import { useInbox } from '@/contexts/InboxContext';
 import { AgentChip } from '@/components/ui/agent-chip';
 import { Badge } from '@/components/ui/badge';
 import { CopyText } from '@/components/ui/copy-text';
@@ -69,6 +74,8 @@ interface WalletInfo {
   vault_id?: string | null;
   /** The wallet's wallet contract (on-chain custody), when it has one: where the agent's money is. */
   contract?: string | null;
+  /** The owner whose exit the wallet's keys leave by, when it has one. */
+  exit_owner?: { account_id: string; generation: number } | null;
 }
 
 /**
@@ -158,7 +165,32 @@ const HEADER = {
 function AgentPolicyGate() {
   const searchParams = useSearchParams();
   const { isConnected } = useNearWallet();
+  const { token } = useInbox();
   const walletParam = searchParams.get('wallet');
+  // A wallet the signed-in owner holds, by its id: opened with the owner's
+  // session, with no key of the wallet in this browser.
+  const ownerWallet = searchParams.get('owner_wallet');
+  if (ownerWallet) {
+    if (!isConnected) {
+      return (
+        <div className="w-full">
+          <PageHeader {...HEADER} />
+          <RequireWallet subject="this agent's policy" />
+        </div>
+      );
+    }
+    if (!token) {
+      return (
+        <div className="w-full">
+          <PageHeader {...HEADER} />
+          <OwnerSignIn />
+        </div>
+      );
+    }
+    return (
+      <AgentPolicy key={`owner:${ownerWallet}`} apiKey={null} credential={{ bearer: token, walletId: ownerWallet }} ownerWalletId={ownerWallet} />
+    );
+  }
   // `?key=` as given, or, for `?wallet=<account>`, the key this browser saved
   // for that wallet — a link can name a wallet without carrying its key.
   const apiKey = searchParams.get('key') || (walletParam ? getWalletKey(`ed25519:${walletParam}`) : null);
@@ -217,7 +249,7 @@ function AgentPolicyGate() {
     );
   }
   // Keyed by the key: nothing read for one wallet survives into another's page.
-  return <AgentPolicy key={apiKey} apiKey={apiKey} />;
+  return <AgentPolicy key={apiKey} apiKey={apiKey} credential={{ bearer: apiKey }} />;
 }
 
 type AddRequest = {
@@ -230,7 +262,18 @@ type AddRequest = {
   mode: PolicyForm['address_mode'];
 };
 
-function AgentPolicy({ apiKey }: { apiKey: string }) {
+function AgentPolicy({
+  apiKey,
+  credential: given,
+  ownerWalletId,
+}: {
+  /** The wallet's key this browser holds; `null` for a wallet opened with the owner's session. */
+  apiKey: string | null;
+  credential: WalletCredential;
+  ownerWalletId?: string;
+}) {
+  // One value per key or session: a new object each render would start every read and prepare again.
+  const credential = useMemo(() => ({ bearer: given.bearer, walletId: given.walletId }), [given.bearer, given.walletId]);
   const searchParams = useSearchParams();
   const router = useRouter();
   const { accountId, isConnected, network, contractId, viewMethod, signAndSendTransaction } = useNearWallet();
@@ -416,7 +459,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
   useEffect(() => {
     // The stored policy is read against this key's hash (the form names the
     // key apart from the others), so the read waits for it.
-    if (!apiKeyHash) return;
+    if (!apiKeyHash && !ownerWalletId) return;
     let cancelled = false;
     (async () => {
       // A run starts from nothing: what an earlier run read was for another account.
@@ -436,26 +479,49 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
       setPolicyUnread(null);
       setChainBlock(null);
       try {
-        const headers = { Authorization: `Bearer ${apiKey}` };
-        const [addressResp, tokensResp, contractResp] = await Promise.all([
-          fetch(`${coordinatorUrl}/wallet/v1/address?chain=near`, { headers }),
-          fetch(`${coordinatorUrl}/wallet/v1/tokens`, { headers }).catch(() => null),
-          fetch(`${coordinatorUrl}/wallet/v1/contract`, { headers }).catch(() => null),
-        ]);
-        if (!addressResp.ok) {
-          const data = await addressResp.json().catch(() => ({}));
-          throw new Error(data.message || `The wallet could not be read (HTTP ${addressResp.status})`);
-        }
-        const data = await addressResp.json();
-        const contractData = contractResp && contractResp.ok ? await contractResp.json().catch(() => null) : null;
-        const contract = typeof contractData?.account_id === 'string' ? contractData.account_id : null;
-        const info: WalletInfo = { wallet_id: data.wallet_id, address: data.address, vault_id: data.vault_id ?? null, contract };
-        // This browser saved the key for a wallet: the API must name that wallet.
-        const savedFor = walletsSavedForKey(apiKey);
-        if (savedFor.some((pubkey) => pubkey !== `ed25519:${info.address}`)) {
-          throw new Error(
-            `Do not go on: the API answered the wallet ${info.address} for this key, and this browser saved the key for ${savedFor.map((pubkey) => pubkey.replace(/^ed25519:/, '')).join(', ')}. Nothing is shown and nothing can be stored. If you know this key now belongs to ${info.address}, remove what this browser saved for it on the Wallets page (/wallet/manage), then open this page again.`,
-          );
+        const headers = credentialHeaders(credential);
+        const tokensResp = await fetch(`${coordinatorUrl}/wallet/v1/tokens`, { headers }).catch(() => null);
+        let info: WalletInfo;
+        if (ownerWalletId) {
+          // The owner's own list names the wallet: its account and its wallet contract.
+          const listed = await ownerWallets(coordinatorUrl, credential.bearer);
+          const wallet = listed.wallets.find((w) => w.wallet_id === ownerWalletId);
+          if (!wallet) throw new Error('This wallet is not one of yours: open it from your list on the Wallets page.');
+          if (!wallet.current) throw new Error('This wallet is of a generation you left with its keys: OutLayer serves it no more.');
+          if (!wallet.account) throw new Error('This wallet has no NEAR account yet: it gets one when its agent first uses it. Open this page again after that.');
+          info = {
+            wallet_id: wallet.wallet_id,
+            address: wallet.account,
+            vault_id: null,
+            contract: wallet.wallet_contract,
+            exit_owner: { account_id: listed.account, generation: wallet.generation },
+          };
+        } else {
+          const [addressResp, contractResp] = await Promise.all([
+            fetch(`${coordinatorUrl}/wallet/v1/address?chain=near`, { headers }),
+            fetch(`${coordinatorUrl}/wallet/v1/contract`, { headers }).catch(() => null),
+          ]);
+          if (!addressResp.ok) {
+            const data = await addressResp.json().catch(() => ({}));
+            throw new Error(data.message || `The wallet could not be read (HTTP ${addressResp.status})`);
+          }
+          const data = await addressResp.json();
+          const contractData = contractResp && contractResp.ok ? await contractResp.json().catch(() => null) : null;
+          const contract = typeof contractData?.account_id === 'string' ? contractData.account_id : null;
+          info = {
+            wallet_id: data.wallet_id,
+            address: data.address,
+            vault_id: data.vault_id ?? null,
+            contract,
+            exit_owner: data.exit_owner ?? null,
+          };
+          // This browser saved the key for a wallet: the API must name that wallet.
+          const savedFor = apiKey ? walletsSavedForKey(apiKey) : [];
+          if (savedFor.some((pubkey) => pubkey !== `ed25519:${info.address}`)) {
+            throw new Error(
+              `Do not go on: the API answered the wallet ${info.address} for this key, and this browser saved the key for ${savedFor.map((pubkey) => pubkey.replace(/^ed25519:/, '')).join(', ')}. Nothing is shown and nothing can be stored. If you know this key now belongs to ${info.address}, remove what this browser saved for it on the Wallets page (/wallet/manage), then open this page again.`,
+            );
+          }
         }
         const catalog = tokensResp && tokensResp.ok ? policyTokensFromCatalog(await tokensResp.json().catch(() => null)) : null;
 
@@ -482,7 +548,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
           // the keystore's statement over that ciphertext.
           const policy = await readVerifiedPolicy({
             coordinatorUrl,
-            apiKey,
+            credential,
             daoId: getVaultNetworkConfig(network).keystoreDaoId,
             walletPubkey: `ed25519:${info.address}`,
             encryptedData: onChain.encryptedData,
@@ -522,7 +588,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         // it, the address bar names the wallet instead. It is kept only for a
         // wallet whose chain read stands: no policy, or the connected
         // account's.
-        if (searchParams.get('key') && (onChain.status === 'none' || onChain.status === 'owned')) {
+        if (apiKey && searchParams.get('key') && (onChain.status === 'none' || onChain.status === 'owned')) {
           const pubkey = `ed25519:${info.address}`;
           const saved = getWalletKey(pubkey);
           if (!saved) saveWalletKey(pubkey, apiKey, 'handoff link');
@@ -545,7 +611,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     // Read once per wallet key, account and network: the form is the owner's
     // to edit after that, and nothing here may overwrite it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [apiKey, apiKeyHash, coordinatorUrl, contractId, owner]);
+  }, [apiKey, apiKeyHash, credential.bearer, ownerWalletId, coordinatorUrl, contractId, owner]);
 
   const tokenLabel = useCallback(
     (key: string) => {
@@ -611,7 +677,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     try {
       const result = await preparePolicyWrite({
         coordinatorUrl,
-        apiKey,
+        credential,
         walletId: walletInfo.wallet_id,
         policyJsonText: jsonText,
         contractId,
@@ -640,18 +706,18 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     } finally {
       if (run === prepareRun.current) setPreparing(false);
     }
-  }, [walletInfo, apiKey, accountId, coordinatorUrl, contractId, network, viewMethod, chain, unfreezeAsked]);
+  }, [walletInfo, credential, accountId, coordinatorUrl, contractId, network, viewMethod, chain, unfreezeAsked]);
 
   // A wallet with NO policy on chain is prepared as the form is filled, so the
   // button that opens the wallet has nothing to wait for. Only then: replacing
   // a locked policy files a request with its approvers, which is not something
   // to do on a keystroke — a wallet that has a policy is prepared on a click.
   useEffect(() => {
-    if (existingPolicy !== false || stored || !isConnected || !walletInfo || !policyJsonText || !apiKeyHash) return;
+    if (existingPolicy !== false || stored || !isConnected || !walletInfo || !policyJsonText || (!apiKeyHash && !ownerWalletId)) return;
     if (policyProblem || pendingWrite || ready || prepareFailed || submitting) return;
     const timer = setTimeout(() => runPrepare(policyJsonText), 900);
     return () => clearTimeout(timer);
-  }, [existingPolicy, stored, isConnected, walletInfo, policyJsonText, apiKeyHash, policyProblem, pendingWrite, ready, prepareFailed, submitting, runPrepare]);
+  }, [existingPolicy, stored, isConnected, walletInfo, policyJsonText, apiKeyHash, ownerWalletId, policyProblem, pendingWrite, ready, prepareFailed, submitting, runPrepare]);
 
   /** The one place the wallet opens: a click on a button that names the transaction. */
   const handleStore = async (write: PreparedPolicyWrite) => {
@@ -707,8 +773,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         // The policy no longer names this browser's key: forget it here as well.
         removeWalletKey(write.write.walletPubkey);
         setNotice('This browser\'s key was removed from the policy: this browser no longer opens the wallet.');
-      } else {
-        saveWalletKey(write.write.walletPubkey, nextBrowserKey ?? apiKey);
+      } else if (nextBrowserKey ?? apiKey) {
+        saveWalletKey(write.write.walletPubkey, (nextBrowserKey ?? apiKey) as string);
       }
       setExistingPolicy(true);
       setStored(true);
@@ -727,7 +793,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     try {
       const outcome = await prepareApprovedPolicy({
         coordinatorUrl,
-        apiKey,
+        credential,
         requestId: pendingWrite.requestId,
         contractId,
         walletPubkey: pendingWrite.walletPubkey,
@@ -865,10 +931,11 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
             </div>
           </section>
 
+          {(nextBrowserKey ?? apiKey) && (
           <section className="rounded-lg border border-border bg-card p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-foreground">Give the key to the agent</h2>
             <div className="mt-2 rounded-md border border-border px-3 py-2 font-mono text-sm break-all">
-              <CopyText value={nextBrowserKey ?? apiKey} />
+              <CopyText value={(nextBrowserKey ?? apiKey) as string} />
             </div>
             <p className="mt-1 text-xs text-muted-foreground">
               The service keeps only the key&apos;s hash; this browser keeps a copy for this page. If the key leaks it
@@ -877,6 +944,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
             </p>
             <HandOff />
           </section>
+          )}
         </div>
       </div>
     );
@@ -1237,12 +1305,20 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         </span>
         <span className="flex items-center gap-1 text-muted-foreground">
           Keys
-          <span className="text-foreground">{walletInfo.vault_id ? `vault ${walletInfo.vault_id}` : 'OutLayer vault'}</span>
+          <span className="text-foreground">
+            {walletInfo.vault_id
+              ? `vault ${walletInfo.vault_id}`
+              : walletInfo.exit_owner
+                ? `owner exit of ${walletInfo.exit_owner.account_id}, generation ${walletInfo.exit_owner.generation}`
+                : 'OutLayer vault'}
+          </span>
           <InfoHint
             text={
               walletInfo.vault_id
                 ? 'The wallet’s keys derive from your own vault: recoverable through cessation or unilateral exit.'
-                : 'The wallet’s keys derive from OutLayer’s master secret inside the enclave, and this wallet has no exit. A wallet owned by your NEAR account (Owner exit) or under a vault of your own can be taken out with its keys, with or without OutLayer.'
+                : walletInfo.exit_owner
+                  ? 'The wallet’s keys derive from its owner’s master: the owner takes them out of OutLayer through the owner exit, with or without OutLayer.'
+                  : 'The wallet’s keys derive from OutLayer’s master secret inside the enclave, and this wallet has no exit. A wallet owned by your NEAR account (Owner exit) or under a vault of your own can be taken out with its keys, with or without OutLayer.'
             }
           />
         </span>
@@ -1336,7 +1412,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
           tokens={tokens}
           apiKeyHash={apiKeyHash}
           knownKeyHashes={knownKeyHashes}
-          onSaveKey={setNextBrowserKey}
+          onSaveKey={apiKey ? setNextBrowserKey : undefined}
           browserKeyDropped={dropBrowserKey}
           onDropBrowserKey={setDropBrowserKey}
           approval={approval}

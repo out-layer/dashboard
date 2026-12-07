@@ -206,10 +206,12 @@ export function ReadyScreen(props: { account: string; copied: boolean; onCopy: (
       <p className="break-all rounded-md border border-border bg-background p-3 font-mono text-sm text-foreground">{account}</p>
       <p className="text-sm text-muted-foreground">
         The key is sealed for your agent, which collects it within 24 hours and then uses this wallet. Set what it may do before you
-        send funds: with no policy your agent can already move whatever is on this wallet. Your agent sends you the link to its policy
-        page.
+        send funds: with no policy your agent can already move whatever is on this wallet.
       </p>
       <div className="flex flex-wrap items-center gap-3">
+        <a href="/wallet/manage" className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover">
+          Set what the agent may do
+        </a>
         <Button variant="outline" onClick={onCopy}>
           {copied ? 'Address copied' : 'Copy the address, to send funds'}
         </Button>

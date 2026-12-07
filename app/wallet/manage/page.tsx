@@ -16,6 +16,7 @@ import { actionCreators } from '@near-js/transactions';
 import { saveWalletKey, getAllWalletKeys, getWalletKey, removeWalletKey, maskedWalletKey } from '@/lib/wallet-keys';
 import { readChainPolicy, readPolicyOnChain } from '@/lib/wallet-policy';
 import { getVaultNetworkConfig } from '@/lib/vault';
+import { OwnerWalletsSection } from '@/components/wallet/OwnerWalletsSection';
 
 interface WalletPolicy {
   wallet_pubkey: string;
@@ -209,7 +210,7 @@ function WalletManagePage() {
           try {
             const policy = await readPolicyOnChain({
               coordinatorUrl,
-              apiKey,
+              credential: { bearer: apiKey },
               daoId: getVaultNetworkConfig(network).keystoreDaoId,
               contractId,
               walletPubkey: wallet.wallet_pubkey,
@@ -387,6 +388,8 @@ function WalletManagePage() {
           </Link>
         }
       />
+
+      {accountId && <OwnerWalletsSection coordinatorUrl={coordinatorUrl} account={accountId} />}
 
       {error && (
  <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 p-3">

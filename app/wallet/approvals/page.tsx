@@ -140,7 +140,7 @@ function WalletApprovalsContent() {
             policy ??= key
               ? readPolicyOnChain({
                   coordinatorUrl,
-                  apiKey: key,
+                  credential: { bearer: key },
                   daoId: getVaultNetworkConfig(network).keystoreDaoId,
                   contractId,
                   walletPubkey: pubkey,

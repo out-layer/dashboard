@@ -1605,6 +1605,19 @@ export function assertPolicyIsTheOneBuilt(policyJson: string, policyData: Record
 }
 
 /**
+ * Who reads and prepares a wallet's policy: the wallet's own key (`wk_…`), or
+ * the owner's signed-in session (`os_…`) together with the wallet it names.
+ */
+export type WalletCredential = { bearer: string; walletId?: string };
+
+/** The headers a credential is sent with. */
+export function credentialHeaders(credential: WalletCredential): Record<string, string> {
+  return credential.walletId
+    ? { Authorization: `Bearer ${credential.bearer}`, 'X-Wallet-Id': credential.walletId }
+    : { Authorization: `Bearer ${credential.bearer}` };
+}
+
+/**
  * The policy a ciphertext holds, read without trusting the API: the API is
  * asked for the plaintext of `encryptedData` with the keystore's statement,
  * and the answer is used only once {@link verifyPolicyStatement} holds it to
@@ -1613,16 +1626,16 @@ export function assertPolicyIsTheOneBuilt(policyJson: string, policyData: Record
  */
 export async function readVerifiedPolicy(params: {
   coordinatorUrl: string;
-  apiKey: string;
+  credential: WalletCredential;
   daoId: string;
   walletPubkey: string;
   encryptedData: string;
   viewMethod: ViewMethod;
 }): Promise<Record<string, unknown>> {
-  const { coordinatorUrl, apiKey, daoId, walletPubkey, encryptedData, viewMethod } = params;
+  const { coordinatorUrl, credential, daoId, walletPubkey, encryptedData, viewMethod } = params;
   const resp = await fetch(`${coordinatorUrl}/wallet/v1/open-policy`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+    headers: { 'Content-Type': 'application/json', ...credentialHeaders(credential) },
     body: JSON.stringify({ encrypted_data: encryptedData }),
   });
   if (!resp.ok) {
@@ -1650,7 +1663,7 @@ function storedByAnother(storedBy: unknown, account: string): string {
  */
 export async function readPolicyOnChain(params: {
   coordinatorUrl: string;
-  apiKey: string;
+  credential: WalletCredential;
   daoId: string;
   contractId: string;
   walletPubkey: string;
@@ -1736,7 +1749,7 @@ type SignAndSendTransaction = (params: any) => Promise<any>;
 
 export interface PreparePolicyParams {
   coordinatorUrl: string;
-  apiKey: string;
+  credential: WalletCredential;
   walletId: string;
   policyJsonText: string;
   contractId: string;
@@ -1822,7 +1835,7 @@ export type PreparePolicyResult =
  * not something to run speculatively against a wallet that has a policy.
  */
 export async function preparePolicyWrite(params: PreparePolicyParams): Promise<PreparePolicyResult> {
-  const { coordinatorUrl, apiKey, walletId, policyJsonText, contractId, callerAccountId, walletPubkey, keystoreDaoId, viewMethod } = params;
+  const { coordinatorUrl, credential, walletId, policyJsonText, contractId, callerAccountId, walletPubkey, keystoreDaoId, viewMethod } = params;
 
   if (!callerAccountId) {
     throw new Error('Connect your NEAR wallet first — the policy signature names the account that submits it.');
@@ -1846,7 +1859,7 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
 
   const encryptResp = await fetch(`${coordinatorUrl}/wallet/v1/encrypt-policy`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+    headers: { 'Content-Type': 'application/json', ...credentialHeaders(credential) },
     body: JSON.stringify({ wallet_id: walletId, ...policyData }),
   });
   if (!encryptResp.ok) {
@@ -1863,7 +1876,7 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
 
   const signResp = await fetch(`${coordinatorUrl}/wallet/v1/sign-policy`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+    headers: { 'Content-Type': 'application/json', ...credentialHeaders(credential) },
     body: JSON.stringify({ encrypted_data: encryptedData, caller: callerAccountId, unfreeze: params.unfreeze }),
   });
   if (!signResp.ok) {
@@ -2008,7 +2021,7 @@ export function notStoredReason(landed: Extract<Landing<ChainPolicy>, { kind: 'n
  */
 export async function prepareApprovedPolicy(params: {
   coordinatorUrl: string;
-  apiKey: string;
+  credential: WalletCredential;
   requestId: string;
   contractId: string;
   walletPubkey: string;
@@ -2021,9 +2034,9 @@ export async function prepareApprovedPolicy(params: {
   | { status: 'failed'; error: string }
   | { status: 'ready'; prepared: PreparedPolicyWrite }
 > {
-  const { coordinatorUrl, apiKey, requestId, contractId, viewMethod } = params;
+  const { coordinatorUrl, credential, requestId, contractId, viewMethod } = params;
   const resp = await fetch(`${coordinatorUrl}/wallet/v1/requests/${encodeURIComponent(requestId)}`, {
-    headers: { Authorization: `Bearer ${apiKey}` },
+    headers: credentialHeaders(credential),
   });
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));

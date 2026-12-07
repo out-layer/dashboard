@@ -6,6 +6,8 @@ import { AnchorHeading, useHashNavigation } from '../sections/utils';
 
 const REFERENCE_DOC = 'https://github.com/out-layer/outlayer/blob/main/docs/ON_CHAIN_CUSTODY.md';
 const WALLET_CONTRACT = 'https://github.com/near/intents/tree/main/contracts/wallet';
+const WALLET_CONTRACT_VARIANT =
+  'https://github.com/out-layer/intents/tree/onchain-custody/contracts/wallet/signatures/two-key-ml-dsa-65';
 
 const codeStyle = { borderRadius: '0.5rem', fontSize: '0.875rem' };
 
@@ -48,8 +50,8 @@ const MODES: React.ReactNode[][] = [
     'the wallet’s own addresses: NEAR, NEAR Intents, EVM, Solana, a confidential balance, venue accounts',
     'the wallet contract: a NEAR account, with its NEAR and its balance inside NEAR Intents',
   ],
-  ['Who signs a move', 'the enclave, within the owner’s policy', 'the agent’s key and the enclave’s key; the wallet contract verifies both'],
-  ['What the agent holds', 'an API key; no private key', 'its own Ed25519 key, and the API key of its working account'],
+  ['Who signs a move', 'the enclave, within the owner’s policy', 'the agent’s key and the enclave’s key, both ML-DSA-65; the wallet contract verifies both'],
+  ['What the agent holds', 'an API key; no private key', 'its own ML-DSA-65 key (a 32-byte seed), and the API key of its working account'],
   [
     'Cost of a move',
     'the operation’s own cost; nothing is added per operation',
@@ -73,10 +75,10 @@ const MODES: React.ReactNode[][] = [
 ];
 
 const HOLDERS: React.ReactNode[][] = [
-  ['Agent', 'its Ed25519 key: it signs the agent’s requests to the API and the agent’s half of every move', 'move nothing'],
+  ['Agent', 'its ML-DSA-65 key: it signs the agent’s requests to the API and the agent’s half of every move', 'move nothing'],
   ['Enclave (Intel TDX)', 'nothing at rest; it derives its key for a wallet contract when it signs', 'move nothing out of the wallet contract'],
   ['Owner account', 'the right to store the policy, freeze and start an exit; approve while the policy is not locked', 'move nothing out of the wallet contract before an exit completes'],
-  ['Wallet contract', 'the agent’s main balance; the pair of public keys in its state', 'nothing: it executes a request that carries both signatures'],
+  ['Wallet contract', 'the agent’s main balance; the hashes of the two public keys in its state', 'nothing: it executes a request that carries both signatures'],
   [
     'The account’s own NEAR access keys',
     'none on a 0s account or a sub-account the setup made; the owner’s own keys when the agent’s account is the owner account',
@@ -130,7 +132,7 @@ const STATUSES: React.ReactNode[][] = [
   [<C key="s">failed</C>, <>The chain refused; <C>result</C> carries its failure</>, 'Read the failure; the same thing again is another operation under another id'],
   [
     <C key="s">closed</C>,
-    <>Ended with nothing sent, for <C>reason</C>: the vote was rejected or expired, an approval was not used within its 24 hours, a prepared request was not relayed within ten minutes, its transaction never reached the chain in that time, or the node refused it three times</>,
+    <>Ended with nothing sent, for <C>reason</C>: the vote was rejected or expired, an approval was not used within its 24 hours, a prepared request was not relayed within its ten minutes, its transaction was not on chain fifteen minutes after the request was made, the node refused it three times, or it was refused when it was prepared after its approval</>,
     'Read the reason; the same thing again is another operation under another id',
   ],
 ];
@@ -156,7 +158,7 @@ const COMPROMISE: React.ReactNode[][] = [
   ],
   [
     'The API in front of the enclave',
-    'No move of its own and no request in the agent’s name: the enclave verifies the agent’s signature and reads the wallet contract itself. It carries the enclave’s key of a setup, which the page and the SDK use only with the keystore’s signed statement of it, by a keystore the DAO approves; the setup link carries the key the owner’s signature is sealed to, and the agent makes its key from that signature only after checking it. It supplies the 1Click deposit address, which the agent signs for only when 1Click’s own quote of it is the operation, the request’s nonce and the counters of what was spent',
+    'No move of its own and no request in the agent’s name: the enclave verifies the agent’s signature and reads the wallet contract itself. It carries the hash of the enclave’s key of a setup, which the page and the SDK use only with the keystore’s signed statement of it, by a keystore the DAO approves; it carries the agent’s one-time key the owner’s signature is sealed to, which the page uses only when its hash is the one in the setup link, and the agent makes its key from that signature only after checking it. It supplies the 1Click deposit address, which the agent signs for only when 1Click’s own quote of it is the operation, the request’s nonce and the counters of what was spent',
   ],
   [
     'The agent’s machine',
@@ -165,7 +167,7 @@ const COMPROMISE: React.ReactNode[][] = [
   ['A prompt injection into the agent', 'An operation request, which the enclave judges by the policy'],
   [
     'A setup link',
-    'The right to name this wallet’s wallet contract once, within 24 hours, and only as the 0s address of a fresh wallet contract on an approved build, the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. The link ends when the setup is finished. The owner’s sealed signature opens with the agent’s one-time key alone',
+    'The right to name this wallet’s wallet contract once, within 24 hours, and only as the 0s address of a fresh wallet contract on an approved build, the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. A holder who finishes first with a 0s contract of their own agent key acts as the agent, within the owner’s policy, until the owner finishes a new setup. The link ends when the setup is finished. The owner’s signature is sealed with X-Wing (ML-KEM-768 and X25519) and opens with the agent’s one-time key alone',
   ],
   [
     'The owner account’s key',
@@ -178,6 +180,10 @@ const COMPROMISE: React.ReactNode[][] = [
   [
     'NEAR MPC',
     'The enclave’s key, through the master; not the agent’s, which comes from the owner’s own signature. No move out of a wallet contract',
+  ],
+  [
+    'A quantum computer',
+    'The enclave’s key, through the master, whose root is NEAR MPC’s BLS12-381 key derivation; and the Ed25519 key of the owner account. Not the agent’s key or its signatures: ML-DSA-65. No move out of a wallet contract on an account with no access key, while the owner’s agent-key signature has not leaked. With the agent’s key as well, the owner’s policy is no barrier',
   ],
 ];
 
@@ -193,14 +199,27 @@ export default function OnChainCustodyPage() {
           <code>api.outlayer.ai</code> answers <code>404</code> on every route below.
         </p>
       </div>
-      <p className="text-muted-foreground mb-8">
-        An agent with on-chain custody keeps its main balance in a <strong>wallet contract</strong>: a NEAR account that runs the
-        two-key variant of the{' '}
+      <p className="text-muted-foreground mb-4">
+        An agent with on-chain custody keeps its main balance in a <strong>wallet contract</strong>: a NEAR account that runs the{' '}
+        <a href={WALLET_CONTRACT_VARIANT} className="text-accent-text hover:underline" target="_blank" rel="noopener noreferrer">
+          two-key ML-DSA-65 variant
+        </a>{' '}
+        of the{' '}
         <a href={WALLET_CONTRACT} className="text-accent-text hover:underline" target="_blank" rel="noopener noreferrer">
           NEAR Intents wallet contract
         </a>
-        . The wallet contract executes a request only under two signatures: one by the agent&rsquo;s own Ed25519 key and one by a key
-        held in OutLayer&rsquo;s Intel TDX enclave, which signs only an operation the owner&rsquo;s policy allows.
+        . The wallet contract executes a request only under two ML-DSA-65 signatures (the standard{' '}
+        <C>wallet-two-key-ml-dsa-65</C>): one by the agent&rsquo;s own key and one by a key held in OutLayer&rsquo;s Intel TDX
+        enclave, which signs only an operation the owner&rsquo;s policy allows.
+      </p>
+      <p className="text-muted-foreground mb-8">
+        ML-DSA-65 (NIST FIPS 204) is a post-quantum signature scheme, verified by NEAR itself. Every move out of an agent&rsquo;s
+        wallet contract needs a post-quantum signature of the agent&rsquo;s key; a quantum computer that breaks the
+        enclave&rsquo;s key still moves nothing. The conditions are in{' '}
+        <a href="#post-quantum" className="text-accent-text hover:underline">
+          Post-quantum signatures
+        </a>
+        .
       </p>
 
       <section id="choose" className="mb-10 scroll-mt-4">
@@ -220,13 +239,14 @@ export default function OnChainCustodyPage() {
               <li>The chain itself requires both signatures for anything to leave the wallet contract.</li>
               <li>The policy engine cannot move those funds by itself: the enclave&rsquo;s key is one of two.</li>
               <li>The owner can leave and sign for both sides, with no OutLayer service.</li>
+              <li>Every move out needs a post-quantum (ML-DSA-65) signature of the agent&rsquo;s key; a quantum computer that breaks the enclave&rsquo;s key still moves nothing, under the conditions in <a href="#post-quantum">post-quantum signatures</a>.</li>
             </ul>
           </div>
           <div className="border border-border rounded-lg p-5">
             <h4 className="font-semibold text-foreground mb-2">What it costs</h4>
             <ul className="list-disc list-inside text-sm text-foreground space-y-1">
               <li>A NEAR transaction and its gas for every move.</li>
-              <li>A signature made on the agent&rsquo;s side, with a key the agent keeps.</li>
+              <li>A signature made on the agent&rsquo;s side, with a key the agent keeps: an ML-DSA-65 library or the OutLayer CLI.</li>
               <li>A setup by the owner.</li>
               <li>A narrower set of operations; the rest run from the working account.</li>
             </ul>
@@ -258,7 +278,13 @@ export default function OnChainCustodyPage() {
           </li>
           <li>
             <strong>The wallet contract has no extension</strong> and takes no other signer. The enclave reads the account&rsquo;s
-            code hash, its pair of keys and its extensions from the chain before every signature.
+            code hash, its pair of key hashes and its extensions from the chain before every signature.
+          </li>
+          <li>
+            <strong>The contract&rsquo;s state holds two hashes</strong>, the agent&rsquo;s then the enclave&rsquo;s:{' '}
+            <C>SHA3-256(&quot;near:ml-dsa-65-pubkey-hash:v1&quot; ‖ public key)</C>, the handle NEAR stores for an ML-DSA-65 access
+            key. A request carries each public key (1952 bytes) with its signature (3309 bytes), and the contract holds each key to
+            its hash.
           </li>
         </ul>
       </section>
@@ -278,23 +304,25 @@ export default function OnChainCustodyPage() {
 const options = {
   apiKey: process.env.OUTLAYER_API_KEY!, // the wallet's API key
   owner: 'alice.near', // the wallet's owner account, from the agent's operator: never from an API answer
+  walletId, // the agent's OutLayer wallet id, as register() returned it
 };
 
 const setup = await openSetup(options);
-// setup.url       → the link for the owner: https://app.outlayer.ai/wallet/custody#setup=…&to=…
+// setup.url       → the link for the owner: https://app.outlayer.ai/wallet/custody#to=…&setup=…
 // setup.expiresAt → the link works for 24 hours
-// setup.key       → a one-time key; keep it in memory until the setup is collected`}
+// setup.key       → a one-time X-Wing key; keep it in memory until the setup is collected.
+//                   The link's "to" is its SHA3-256: the owner's page seals to no other key`}
         </SyntaxHighlighter>
         <p className="text-sm text-muted-foreground mt-1 mb-4">
           The wallet has to have an owner. Opening a setup again ends the earlier link. The link ends when the setup is finished. Whoever
           holds it can name this wallet&rsquo;s wallet contract once, and only as the <C>0s</C> address of a fresh wallet contract on
-          an approved build, the owner account or a sub-account of it; an account is taken only when its pair of keys on chain holds
+          an approved build, the owner account or a sub-account of it; an account is taken only when its pair of key hashes on chain holds
           this wallet&rsquo;s enclave key.
         </p>
 
         <h4 className="text-lg font-semibold mt-2 mb-2">2. The owner finishes it</h4>
         <ol className="list-decimal list-inside text-foreground space-y-2 mb-4">
-          <li>Connects the owner account. The page shows the owner, the agent&rsquo;s OutLayer wallet, the enclave&rsquo;s key and the network.</li>
+          <li>Connects the owner account. The page shows the owner, the agent&rsquo;s OutLayer wallet and the network, and after the signature the hashes of the agent&rsquo;s key and of the enclave&rsquo;s.</li>
           <li>
             Chooses the agent&rsquo;s account: by default a new account with no key at its <C>0s</C> address, made from the
             agent&rsquo;s keys; or a sub-account of theirs created for the agent with 0.5 NEAR for its storage (the page offers{' '}
@@ -305,13 +333,14 @@ const setup = await openSetup(options);
             Installs the wallet contract. The owner&rsquo;s wallet signs one plain transaction: a transfer to the page&rsquo;s
             one-time key for a <C>0s</C> account, the creation of the sub-account, or the install itself on the owner&rsquo;s own account. For a
             sub-account the page then points the account at the published build by its code hash (no code is uploaded),
-            initialises it with the pair of keys and removes the owner&rsquo;s key and its own in the same transaction; for a{' '}
+            initialises it with the pair of key hashes and removes the owner&rsquo;s key and its own in the same transaction; for a{' '}
             <C>0s</C> account it closes the one-time key&rsquo;s account back to the owner.
           </li>
-          <li>Hands the agent the signature and the key that made it, sealed to the agent&rsquo;s one-time key. OutLayer carries them sealed and cannot open them.</li>
+          <li>Hands the agent the signature and the key that made it, sealed with X-Wing (ML-KEM-768 and X25519) to the agent&rsquo;s one-time key, the one whose hash is in the link. OutLayer carries them sealed and cannot open them, and records the agent&rsquo;s public key.</li>
           <li>
             Stores a policy for the wallet in <Link href="/wallet/manage" className="text-accent-text hover:underline">Wallets</Link>.
-            The enclave signs for a wallet contract only under a policy its owner stored.
+            Until a policy is stored the agent can already use the wallet contract for everything it does, so set the policy before
+            you fund it. Once one is stored, the enclave signs only what it allows, and only under a policy the owner account stored.
           </li>
         </ol>
         <p className="text-foreground mb-2">
@@ -338,22 +367,33 @@ const setup = await openSetup(options);
 
         <h4 className="text-lg font-semibold mt-2 mb-2">3. The agent collects its account and its key</h4>
         <SyntaxHighlighter language="typescript" style={vscDarkPlus} customStyle={codeStyle}>
-{`const collected = await collectSetup(options, setup.key);
+{`const collected = await collectSetup(
+  {
+    ...options,
+    // called once every check has passed: store the seed, read it back, then return
+    store: async ({ seed }) => saveAgentSeed(seed),
+  },
+  setup.key,
+);
 if (collected === null) {
   // the owner has not finished; ask again later
 } else {
-  const { account, key, teePublicKey } = collected;
-  // account      → the wallet contract's account: the agent's address for its main balance
-  // key          → an AgentKey: it signs the agent's requests and its half of every move
-  // teePublicKey → the enclave's key in the contract's pair: its half is verified against it
+  const { account, key, seed, teeKeyHash } = collected;
+  // account    → the wallet contract's account: the agent's address for its main balance
+  // key        → an AgentKey (ML-DSA-65): it signs the agent's requests and its half of every move
+  // seed       → the key's 32-byte seed: the agent's secret, kept where the agent keeps its secrets
+  // teeKeyHash → the hash of the enclave's key in the contract's pair: its half is verified against it
+  // collected.sealedKeyDropped → false when OutLayer still holds the sealed key: call dropSealedKey(options) again
 }`}
         </SyntaxHighlighter>
         <p className="text-sm text-muted-foreground mt-1">
           <C>collectSetup</C> opens the owner&rsquo;s sealed signature, verifies it over the message it builds for <C>owner</C> and the
           wallet, checks through the NEAR RPC that the key that made it is a full-access key of <C>owner</C>, makes the agent&rsquo;s key
           from it, and takes the account only when it is the <C>0s</C> address of that pair, <C>owner</C> itself or an account
-          under <C>owner</C>, and the chain shows it holds that key and the enclave&rsquo;s. It takes the enclave&rsquo;s key only with the keystore&rsquo;s signed statement of it for <C>owner</C> and this
-          wallet, from a keystore the keystore DAO approves. The key is the agent&rsquo;s own secret. <C>AgentKey.fromSeed(seed)</C> builds the same key from its 32-byte seed.
+          under <C>owner</C>, and the chain shows it holds the hash of that key and of the enclave&rsquo;s. It takes the enclave&rsquo;s key hash only with the keystore&rsquo;s signed statement of it for <C>owner</C> and this
+          wallet, from a keystore the keystore DAO approves. The seed is the agent&rsquo;s own secret, kept outside OutLayer. <C>AgentKey.fromSeed(seed)</C> builds the same key from it. OutLayer
+          drops the sealed key only after <C>store</C> returned, so a seed that was not saved can be collected again; without <C>store</C>{' '}
+          nothing is dropped until the agent calls <C>dropSealedKey(options)</C>, and a sealed key nobody dropped is removed 24 hours after the owner finished.
         </p>
       </section>
 
@@ -367,7 +407,7 @@ if (collected === null) {
         <SyntaxHighlighter language="typescript" style={vscDarkPlus} customStyle={codeStyle}>
 {`import { WalletContract } from '@outlayer/sdk';
 
-const contract = new WalletContract({ account, key, teePublicKey });
+const contract = new WalletContract({ account, key, teeKeyHash });
 
 const op = { kind: 'transfer', to: 'bob.near', amount: '1000000000000000000000000' } as const;
 const state = await contract.run('pay-1', op); // 'pay-1' is the agent's own id of the operation
@@ -386,12 +426,13 @@ if (state.status === 'pending_approval') {
           <li>
             <strong>The agent signs last, and checks first.</strong> <C>run</C> signs only a request that is the operation that was asked
             for, from this wallet contract: the receiver, the method, the arguments and the amounts. It verifies the enclave&rsquo;s
-            half against <C>teePublicKey</C>, and signs one request under an id. For a swap and a withdrawal to another chain it
+            half against <C>teeKeyHash</C>, and signs one request under an id. For a swap and a withdrawal to another chain it
             reads 1Click&rsquo;s own quote of the deposit address and signs only when it is the operation. A refused or a waiting operation leaves no
             half of a move anywhere.
           </li>
           <li>
-            <strong>The operation routes take no API key.</strong> Each request is signed by the agent&rsquo;s key.{' '}
+            <strong>The operation routes take no API key.</strong> Each request is signed by the agent&rsquo;s key: an ML-DSA-65
+            signature, 3309 bytes in base64, in the <C>x-agent-signature</C> header.{' '}
             <C>ask</C>, <C>relay</C> and <C>get</C> are the steps of <C>run</C>, for an agent that drives them itself.
           </li>
           <li>
@@ -447,8 +488,15 @@ if (state.status === 'pending_approval') {
             is not given back: not when the request is never relayed, and not when it fails on chain.
           </li>
           <li>
-            <strong>A prepared request that is not relayed within ten minutes is closed.</strong> The wallet contract accepts a request for
-            ten minutes.
+            <strong>A <C>call</C> is judged by where it goes and by the NEAR it attaches.</strong> The policy reads its receiver and its{' '}
+            <C>deposit</C>; the method and the arguments are the called contract&rsquo;s. An <C>ft_transfer</C> attaches one yoctoNEAR
+            whatever amount it names, so a token the wallet contract holds on a token contract directly (not inside NEAR Intents) moves
+            under the <C>call</C> kind, past <C>allowed_tokens</C> and the amount limits. What bounds a <C>call</C> is whether the kind is
+            allowed at all, the address list on its receiver, and the approvers: a <C>call</C> never runs on <C>auto_up_to</C> alone.
+          </li>
+          <li>
+            <strong>A prepared request that is not relayed within its ten minutes is closed.</strong> The wallet contract accepts a request for
+            ten minutes from its <C>created_at_ns</C>, which the enclave sets 60 seconds back: nine minutes from the answer.
           </li>
           <li>
             <strong>A freeze stops new requests, not the one already prepared.</strong> A prepared request carries the
@@ -476,8 +524,9 @@ if (state.status === 'pending_approval') {
           <li>
             The working account pays the gas of every relay and keeps 0.5 NEAR for it. Before a relay runs, the
             node checks that the account could pay the relay&apos;s 300 Tgas at ten times the current gas price:
-            0.3 NEAR today, checked and not spent. A transfer burns about 0.0004 NEAR, a call at most 0.03 NEAR; the
-            0.2 above the check pays for some 500 transfers. Top it up to 0.5 once it is under 0.35 NEAR; a relay it
+            0.3 NEAR today, checked and not spent. A transfer burns under 6 Tgas in the wallet contract, 0.0006 NEAR (the
+            ceiling the contract&apos;s tests hold it to), a call at most 0.03 NEAR; the
+            0.2 above the check pays for about 300 transfers. Top it up to 0.5 once it is under 0.35 NEAR; a relay it
             cannot cover answers <C>402 wallet_underfunded</C>.
           </li>
         </ul>
@@ -498,7 +547,7 @@ if (state.status === 'pending_approval') {
           <strong>Running a program as the wallet contract&rsquo;s account.</strong> A call that sets <C>use_bound_identity</C>, over
           HTTPS or in <C>request_execution</C> on chain, runs the program with <C>NEAR_SENDER_ID</C> set to the caller&rsquo;s wallet
           contract; <C>NEAR_USER_ACCOUNT_ID</C> stays the account that paid. Before the program is given the name, the enclave confirms
-          that the caller&rsquo;s wallet is the wallet of that wallet contract. A call from a wallet with no wallet contract is refused
+          that the caller&rsquo;s wallet is the wallet of that wallet contract. A call from a wallet with neither an active binding nor a wallet contract is refused
           with <C>no_bound_identity</C>. The flag changes a name: a move out of the wallet contract is still an operation under both
           signatures.
         </p>
@@ -527,7 +576,9 @@ if (state.status === 'pending_approval') {
           </li>
           <li>
             The pair of a wallet contract is set once, when it is installed, and both keys are derived for the owner and the
-            wallet: the same wallet always has the same pair. Another agent key is another agent: a new OutLayer wallet with a
+            wallet: the same wallet always has the same pair. The enclave&rsquo;s key comes from the root the keystore states
+            with it (<C>ckd-bls12-381:0</C>); a wallet contract under another root is a wallet contract of the owner&rsquo;s
+            next generation, on another account. Another agent key is another agent: a new OutLayer wallet with a
             wallet contract on another account. The owner moves the assets there with their key of the old account, or through
             the exit where the keys were removed.
           </li>
@@ -565,6 +616,40 @@ if (state.status === 'pending_approval') {
             waits the same days. A lock decides up front with a key the thief lacks. The policy has no delay rule.
           </li>
         </ul>
+      </section>
+
+      <section id="post-quantum" className="mb-10 scroll-mt-4">
+        <AnchorHeading id="post-quantum">Post-quantum signatures</AnchorHeading>
+        <p className="text-foreground mb-4">
+          Every move out of an agent&rsquo;s wallet contract needs a post-quantum (ML-DSA-65) signature of the agent&rsquo;s key; a
+          quantum computer that breaks the enclave&rsquo;s key still moves nothing. That holds under these conditions:
+        </p>
+        <ul className="list-disc list-inside text-foreground space-y-2 mb-4">
+          <li>
+            <strong>The account has no access key</strong>: a <C>0s</C> account, or a sub-account the setup made. An access key is
+            above the contract, and an Ed25519 access key is not post-quantum.
+          </li>
+          <li>
+            <strong>The owner&rsquo;s agent-key signature has not leaked.</strong> The agent&rsquo;s key is derived from that
+            signature with HMAC-SHA256; whoever holds the signature holds the key. It travels once, sealed with X-Wing to the
+            agent&rsquo;s one-time key.
+          </li>
+          <li>
+            <strong>The agent keeps its seed outside OutLayer</strong>: in its own secret store, not in an OutLayer secret and
+            not on the working account.
+          </li>
+          <li>
+            <strong>For a swap and a withdrawal to another chain</strong> the destination the agent signs for is 1Click&rsquo;s
+            deposit address, read from 1Click over TLS, which is not post-quantum: an attacker who breaks that connection and the
+            enclave&rsquo;s key can have the agent sign a move to an address of their own.
+          </li>
+        </ul>
+        <p className="text-foreground">
+          The enclave&rsquo;s key is an ML-DSA-65 key too, but its seed comes from a master whose root is NEAR MPC&rsquo;s key
+          derivation on BLS12-381, which a quantum computer computes. Against a quantum attacker who also holds the agent&rsquo;s
+          key, the owner&rsquo;s policy is therefore no barrier. The owner account&rsquo;s own Ed25519 key stores the policy and
+          starts an exit, as on every NEAR account.
+        </p>
       </section>
 
       <section id="reference" className="mb-10 scroll-mt-4">

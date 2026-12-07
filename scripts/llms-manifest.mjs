@@ -180,7 +180,7 @@ export const SECTIONS = [
         title: 'On-chain Custody',
         path: '/docs/on-chain-custody',
         summary:
-          'An agent whose main balance lies in a wallet contract on NEAR that executes a request only under two signatures, the agent\'s own key and a key in the enclave: when to choose it, the setup the owner completes from a link, running an operation with the SDK, statuses, approvals, limits, the working account, leaving',
+          'An agent whose main balance lies in a wallet contract on NEAR that executes a request only under two ML-DSA-65 signatures, the agent\'s own key and a key in the enclave, so on an account with no access key (the default) every move out of it needs a post-quantum signature of the agent\'s key: its conditions, when to choose it, the setup the owner completes from a link, running an operation with the SDK, statuses, approvals, limits, the working account, leaving',
       },
       {
         title: 'Personal Account Binding',

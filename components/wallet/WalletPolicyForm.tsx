@@ -559,7 +559,7 @@ export function WalletPolicyForm({
           <div>
             <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
               When
-              <InfoHint text="Hours and days in UTC when the wallet signs. Outside them every operation is refused." />
+              <InfoHint text="Hours and days in UTC when the wallet signs: from the first hour up to, not including, the second. 9 to 17 is nine to five; 22 to 6 runs over midnight. Leave the hours empty for the whole day. Outside them every operation is refused." />
             </h3>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -575,11 +575,11 @@ export function WalletPolicyForm({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">To hour (0–24)</label>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">To hour (0–23), not included</label>
                 <input
                   type="number"
                   min="0"
-                  max="24"
+                  max="23"
                   value={policyForm.allowed_hours_end}
                   onChange={(e) => update({ allowed_hours_end: e.target.value })}
                   placeholder="any"

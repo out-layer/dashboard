@@ -19,6 +19,7 @@ import {
   PolicyLockDisagreement,
   parsePolicyResponse,
   parseApproverLine,
+  timeRestrictionProblems,
   tokenLimitsProblems,
   protectedAgentPolicy,
   summarizePolicy,
@@ -569,6 +570,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
       }
       const limitProblems = tokenLimitsProblems(policyForm.token_limits);
       if (limitProblems.length > 0) return limitProblems.join(' ');
+      const timeProblems = timeRestrictionProblems(policyForm);
+      if (timeProblems.length > 0) return timeProblems.join(' ');
       if (policyForm.address_mode === 'whitelist' && addressList(policyForm).length === 0) {
         return 'The address list is empty: the wallet could pay no one, you included.';
       }

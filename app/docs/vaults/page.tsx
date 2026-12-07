@@ -398,7 +398,7 @@ outlayer vault init --name treasury --exit-window 7d`}
         <SyntaxHighlighter language="bash" style={vscDarkPlus}>
 {`# Generate the new parent key locally before finalize:
 ./scripts/customer-recovery/target/release/customer-recovery generate-key \\
-    > ~/.outlayer-recovery/vault.alice.near.json
+    --key-file ~/.outlayer-recovery/vault.alice.near.json
 NEW_PUBKEY=$(jq -r .public_key ~/.outlayer-recovery/vault.alice.near.json)
 
 # Run the recovery (parent signs):
@@ -460,21 +460,21 @@ outlayer vault finalize-recovery             vault.alice.near "$NEW_PUBKEY"`}
         </p>
  <ul className="list-disc list-inside text-sm text-foreground mb-3 space-y-1">
           <li>
- <code>generate-key</code> &mdash; emit a fresh ed25519
-            keypair locally (used in the walkthrough to produce the
+ <code>generate-key --key-file &lt;new file&gt;</code> &mdash; write a
+            fresh ed25519 keypair to a file only you can read (used in the walkthrough to produce the
  new vault-owning key before <code>finalize_recovery</code>)
           </li>
           <li>
-            <code>derive-wallet-key --master &lt;hex&gt; --wallet-id
-            &lt;uuid&gt;</code> &mdash; re-derive a custody wallet&rsquo;s
+            <code>derive-wallet-key --wallet-id &lt;uuid&gt;</code> (the master
+            from <code>CUSTOMER_RECOVERY_MASTER</code>; private keys to <code>--keys-file</code>) &mdash; re-derive a custody wallet&rsquo;s
  ed25519 private key. <code>wallet_id</code> is the UUID
  the coordinator returned at <code>/register</code> time;
             keep a backup. Re-deriving offline produces the same
             NEAR implicit address the keystore was serving.
           </li>
           <li>
-            <code>decrypt-secret --master &lt;hex&gt; --seed &lt;s&gt;
-            --ciphertext-base64 &lt;b64&gt;</code> &mdash; locally
+            <code>decrypt-secret --seed &lt;s&gt; --ciphertext-base64
+            &lt;b64&gt;</code> (the master from <code>CUSTOMER_RECOVERY_MASTER</code>) &mdash; locally
             decrypt an on-chain secret. Auto-detects ECIES v1 (current
             CLI / dashboard format) vs legacy ChaCha20-Poly1305
             (pre-v0.2 CLI). The ciphertext comes from <code>get_secrets(accessor, profile, owner)</code> on the
@@ -503,10 +503,11 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
   ./scripts/customer-recovery/target/release/customer-recovery \\
     --vault-id vault.alice.near \\
     --from-chain \\
+    --master-file ~/.outlayer-recovery/vault.alice.near.master \\
     --rpc-url https://rpc.mainnet.fastnear.com \\
     --mpc-contract v1.signer \\
     --nearblocks-url https://api.nearblocks.io
-# stdout: master_hex=<64 hex>`}
+# the master is written to that file (mode 0600), not printed`}
         </SyntaxHighlighter>
 
  <div className="bg-card-muted border border-border rounded p-3 mt-4 text-sm text-foreground">

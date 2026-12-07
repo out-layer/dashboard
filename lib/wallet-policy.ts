@@ -1,6 +1,6 @@
 import { PublicKey } from '@near-js/crypto';
 import { actionCreators } from '@near-js/transactions';
-import { sha256 } from '@noble/hashes/sha256';
+import { sha256 } from '@noble/hashes/sha2.js';
 import type { Landing } from './payment-key-landing';
 
 // ============================================================================
@@ -368,6 +368,34 @@ export function decimalFromUnits(units: string, decimals: number): string {
 /** A decimal amount with the minimal units it is stored as: `12.5 (12500000 minimal units)`. */
 export function withUnits(units: string, decimals: number): string {
   return `${decimalFromUnits(units, decimals)} (${units} minimal units)`;
+}
+
+/**
+ * Why the hours and days cannot be saved, one message per fault; empty when
+ * they can. The keystore reads `allowed_hours` as `[start, end]` in UTC, each
+ * an hour from 0 to 23, the end not included, and refuses every operation of
+ * a wallet whose window it cannot read; a window whose two hours are equal
+ * holds no hour at all. No hours means the whole day.
+ */
+export function timeRestrictionProblems(form: Pick<PolicyForm, 'allowed_hours_start' | 'allowed_hours_end' | 'allowed_days'>): string[] {
+  const problems: string[] = [];
+  const start = form.allowed_hours_start.trim();
+  const end = form.allowed_hours_end.trim();
+  const hour = (text: string) => (/^\d{1,2}$/.test(text) && Number(text) <= 23 ? Number(text) : null);
+  if (start || end) {
+    if (!start || !end) {
+      problems.push('Hours need both a from and a to; leave both empty for the whole day.');
+    } else if (hour(start) === null || hour(end) === null) {
+      problems.push('Each hour is a whole number from 0 to 23. For the whole day leave both empty; up to midnight is 0 as the to hour.');
+    } else if (hour(start) === hour(end)) {
+      problems.push('From and to are the same hour, which allows no hour at all. For the whole day leave both empty.');
+    }
+  }
+  const days = form.allowed_days.trim();
+  if (days && !days.split(',').every((d) => /^[1-7]$/.test(d.trim()))) {
+    problems.push('Days are numbers from 1 (Monday) to 7 (Sunday), separated by commas.');
+  }
+  return problems;
 }
 
 /**

@@ -457,7 +457,7 @@ export default function AgentCustodyPage() {
               </tr>
  <tr className="border-b">
  <td className="px-4 py-2 font-semibold">Time restrictions</td>
- <td className="px-4 py-2">Allow operations only during business hours</td>
+ <td className="px-4 py-2">Allow operations only during business hours. <code className="bg-card-muted px-1 rounded">allowed_hours</code> is <code className="bg-card-muted px-1 rounded">[start, end]</code> in UTC, each an hour from 0 to 23, the end not included; a window may run over midnight (<code className="bg-card-muted px-1 rounded">[22, 6]</code>). For the whole day omit it: <code className="bg-card-muted px-1 rounded">[0, 24]</code> is not a window the wallet can read and <code className="bg-card-muted px-1 rounded">[2, 2]</code> holds no hour, and under either nothing is signed. <code className="bg-card-muted px-1 rounded">allowed_days</code> are 1 (Monday) to 7 (Sunday)</td>
  <td className="px-4 py-2 font-mono text-xs">Mon-Fri 9:00-17:00 UTC</td>
               </tr>
  <tr className="border-b">

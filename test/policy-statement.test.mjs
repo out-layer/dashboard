@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { sha256 } from '@noble/hashes/sha256';
+import { sha256 } from '@noble/hashes/sha2.js';
 import { checkOpAgainstHash } from '../lib/approval-hash.ts';
 import {
   POLICY_STATEMENT_TAG,

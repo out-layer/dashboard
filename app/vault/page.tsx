@@ -885,14 +885,14 @@ near send <your_account> ${report.vaultId} ${(Number(VAULT_TOPUP_SUGGESTED_YOCTO
                 outlayer vault finalize-recovery {report.vaultId} &lt;your_new_pubkey&gt;
               </code>{' '}
               after the timer elapses. Generate the keypair locally via{' '}
-              <code className="rounded bg-card px-1">customer-recovery generate-key</code>.
+              <code className="rounded bg-card px-1">customer-recovery generate-key --key-file &lt;new file&gt;</code>.
             </>
           ) : (
             <>
               <strong className="text-foreground">Vault is unlocked.</strong> Recover the
               per-vault master locally with{' '}
               <code className="rounded bg-card px-1">
-                customer-recovery --vault-id {report.vaultId} --from-chain
+                customer-recovery --vault-id {report.vaultId} --from-chain --master-file &lt;new file&gt;
               </code>{' '}
               if you haven&rsquo;t already.
             </>

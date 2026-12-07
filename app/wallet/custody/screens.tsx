@@ -104,7 +104,8 @@ export function AccountOptions(props: {
           'own-account',
           <>
             <span className="font-medium text-foreground">Your own account</span>, <span className="font-mono">{owner}</span>. The
-            wallet contract replaces any contract on it; your keys stay.
+            wallet contract replaces any contract on it; your keys stay, and they can still move everything on the account without
+            the two signatures.
           </>,
         )}
       </fieldset>
@@ -126,8 +127,13 @@ export function SignScreen(props: {
   return (
     <Screen step="Step 1 of 2" title="Sign to make your agent's key">
       <p className="text-sm text-muted-foreground">
-        A signature, not a transaction: it costs nothing. The signature is your agent&apos;s key, and you can make it again any
-        time by signing again.
+        A signature, not a transaction: it costs nothing and stores nothing on chain. The signature is your agent&apos;s key:
+        this page seals it to the one-time key your agent&apos;s link names, OutLayer carries the sealed bytes and cannot open
+        them, and records only the agent&apos;s public key and the account. You can make the same key again any time by signing
+        again. A signature that leaked cannot be taken back: set up a new wallet and move the funds.
+      </p>
+      <p className="text-sm text-muted-foreground">
+        Sign only on a link your own agent gave you: whoever made the link receives your agent&apos;s key.
       </p>
       {mismatch && (
         <div className="space-y-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm">
@@ -178,13 +184,28 @@ export function CreateScreen(props: {
   );
 }
 
+/** The owner's word on the hand-over, for a wallet that has a wallet contract. */
+export function GiveKeyScreen(props: { text: string; label: string; busy: boolean; onGive: () => void }) {
+  const { text, label, busy, onGive } = props;
+  return (
+    <Screen step="Step 2 of 2" title="Give your agent its key">
+      <p className="text-sm text-muted-foreground">{text}</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button disabled={busy} onClick={onGive}>
+          {label}
+        </Button>
+      </div>
+    </Screen>
+  );
+}
+
 export function ReadyScreen(props: { account: string; copied: boolean; onCopy: () => void; howItWorks: ReactNode }) {
   const { account, copied, onCopy, howItWorks } = props;
   return (
     <Screen title="Your agent's wallet is ready">
       <p className="break-all rounded-md border border-border bg-background p-3 font-mono text-sm text-foreground">{account}</p>
       <p className="text-sm text-muted-foreground">
-        Your agent already has its key and uses this wallet. Next, set what it may do: until then it can do nothing.
+        The key is sealed for your agent, which collects it within 24 hours and then uses this wallet. Set what it may do before you send funds: with no policy your agent can already move whatever is on this wallet.
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <Link href="/wallet/manage" className={buttonVariants()}>

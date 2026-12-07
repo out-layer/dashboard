@@ -3,20 +3,26 @@
  * wallet contract.
  *
  * A wallet contract is a NEAR account that executes a request only under two
- * signatures: the agent's key and the wallet's key in OutLayer's enclave. The
- * owner installs it with the pair of public keys. The agent's key comes from
- * one signature of the owner's own key (the owner's wallet repeats it on
- * request, so the key needs no backup); the signature, with the key that made
- * it, is handed to the agent sealed to a one-time key the agent made, and the
- * agent derives its key from it.
+ * ML-DSA-65 signatures: the agent's key and the wallet's key in OutLayer's
+ * enclave (the standard `wallet-two-key-ml-dsa-65`). The owner installs it
+ * with the hashes of the two public keys. The agent's key comes from one
+ * signature of the owner's own key (the owner's wallet repeats it on request,
+ * so the key needs no backup); the signature, with the key that made it, is
+ * handed to the agent sealed with X-Wing to a one-time key the agent made,
+ * and the agent derives its key from it.
  *
  * Every byte format here is held to the Rust implementation's vectors
  * (`custody-core`), in `test/wallet-contract.test.mjs`.
  */
 
-import { type KeyPair, KeyType, PublicKey } from '@near-js/crypto';
-import { sha256 } from '@noble/hashes/sha256';
-import { keccak_256 } from '@noble/hashes/sha3';
+import { type KeyPair, PublicKey } from '@near-js/crypto';
+import { ed25519 } from '@noble/curves/ed25519.js';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { keccak_256, sha3_256 } from '@noble/hashes/sha3.js';
+import { ml_kem768_x25519 as xwing } from '@noble/post-quantum/hybrid.js';
+import { ml_dsa65 } from '@noble/post-quantum/ml-dsa.js';
 import {
   type Action,
   GlobalContractIdentifier,
@@ -76,11 +82,26 @@ export function fromBase58(text: string): Uint8Array {
 }
 
 export function toBase64(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...bytes));
+  // in pieces: an argument list has a limit a large input would pass
+  let binary = '';
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
 }
 
 export function fromBase64(text: string): Uint8Array {
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+}
+
+/** `length` bytes from standard base64 with padding, in its one spelling; `null` on any other text. */
+export function base64Bytes(text: string, length: number): Uint8Array | null {
+  if (typeof text !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) return null;
+  let bytes: Uint8Array;
+  try {
+    bytes = fromBase64(text);
+  } catch {
+    return null;
+  }
+  return bytes.length === length && toBase64(bytes) === text ? bytes : null;
 }
 
 // ── The agent's key ──────────────────────────────────────────────────────────
@@ -89,7 +110,7 @@ export function fromBase64(text: string): Uint8Array {
 export const AGENT_KEY_RECIPIENT = 'outlayer-agent-key';
 
 /** Its nonce: fixed, so the same request gives the same signature. */
-export const AGENT_KEY_NONCE: Uint8Array = concat(utf8.encode('outlayer/agent-key/v1/nonce'), new Uint8Array(5));
+export const AGENT_KEY_NONCE: Uint8Array = concat(utf8.encode('outlayer/agent-key/v2/nonce'), new Uint8Array(5));
 
 /** The message the owner's key signs for the agent's key of the wallet. */
 export function agentKeyMessage(owner: string, walletId: string): string {
@@ -97,17 +118,54 @@ export function agentKeyMessage(owner: string, walletId: string): string {
 }
 
 /** The 32-byte seed of the agent's key, from the owner's signature (64 bytes). */
-export async function agentKeySeed(signature: Uint8Array, owner: string, walletId: string): Promise<Uint8Array> {
+export function agentKeySeed(signature: Uint8Array, owner: string, walletId: string): Uint8Array {
   if (signature.length !== 64) throw new Error('an Ed25519 signature is 64 bytes');
-  const key = await subtle().importKey(
-    'raw',
-    utf8.encode('outlayer/agent-key/v1') as BufferSource,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const data = concat(signature, utf8.encode(agentKeyMessage(owner, walletId)));
-  return new Uint8Array(await subtle().sign('HMAC', key, data as BufferSource));
+  return hmac(sha256, utf8.encode('outlayer/agent-key/v2'), concat(signature, utf8.encode(agentKeyMessage(owner, walletId))));
+}
+
+// ── The owner's word on a hand-over ──────────────────────────────────────────
+
+/** The NEP-413 recipient of the owner's signature of a hand-over. */
+export const HANDOVER_RECIPIENT = 'outlayer-wallet-contract-setup';
+
+/**
+ * What the owner signs to finish a setup of a wallet that has a wallet
+ * contract: the account the setup names and the hash of the agent's key in
+ * its pair (hex).
+ */
+export function handoverMessage(owner: string, walletId: string, account: string, agentKeyHash: string): string {
+  return `Give your OutLayer agent the wallet contract ${account}. Sign it only on app.outlayer.ai, when you set up an agent of yours.\nOwner: ${owner}\nWallet: ${walletId}\nAgent key: ${agentKeyHash}`;
+}
+
+/** Its nonce: the SHA-256 of the setup's token, so the signature finishes this setup and no other. */
+export function handoverNonce(token: string): Uint8Array {
+  return sha256(utf8.encode(token));
+}
+
+/** Length of an encoded ML-DSA-65 public key. */
+export const PUBLIC_KEY_LENGTH = 1952;
+
+/**
+ * The ML-DSA-65 public key of a 32-byte seed (FIPS 204 `KeyGen_internal`).
+ * The page keeps no secret key: it is wiped before this returns.
+ */
+export function publicKeyOfSeed(seed: Uint8Array): Uint8Array {
+  if (seed.length !== 32) throw new Error('an ML-DSA-65 seed is 32 bytes');
+  const { publicKey, secretKey } = ml_dsa65.keygen(seed);
+  secretKey.fill(0);
+  return publicKey;
+}
+
+const KEY_HASH_DOMAIN = utf8.encode('near:ml-dsa-65-pubkey-hash:v1');
+
+/**
+ * The hash of an ML-DSA-65 public key, what a wallet contract's state holds
+ * for it: `SHA3-256("near:ml-dsa-65-pubkey-hash:v1" ‖ key)`, the handle NEAR
+ * stores for an ML-DSA-65 access key.
+ */
+export function keyHash(publicKey: Uint8Array): Uint8Array {
+  if (publicKey.length !== PUBLIC_KEY_LENGTH) throw new Error(`an ML-DSA-65 public key is ${PUBLIC_KEY_LENGTH} bytes`);
+  return sha3_256(concat(KEY_HASH_DOMAIN, publicKey));
 }
 
 // ── NEP-413: what the owner's wallet signs ──────────────────────────────────
@@ -133,14 +191,16 @@ export function nep413Hash(message: string, recipient: string, nonce: Uint8Array
 
 /**
  * Whether `signature` (64 bytes) is the Ed25519 key `publicKey`'s (32 bytes)
- * signature of `message`. Verified in JavaScript, not by the browser's
+ * signature of `message`. Strict (RFC 8032, not ZIP-215): the agent and
+ * the keystore refuse a non-canonical signature, so the page does too. Verified in JavaScript, not by the browser's
  * WebCrypto, which many browsers still in use lack Ed25519 in. A verifier that
  * throws is a `false`.
  */
 function ed25519Verifies(publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array): boolean {
   if (publicKey.length !== 32 || signature.length !== 64) return false;
   try {
-    return new PublicKey({ keyType: KeyType.ED25519, data: publicKey }).verify(message, signature);
+    if (ed25519.Point.fromBytes(signature.subarray(0, 32)).isSmallOrder()) return false;
+    return ed25519.verify(signature, message, publicKey, { zip215: false });
   } catch {
     return false;
   }
@@ -158,55 +218,70 @@ export async function verifyNep413(
   return ed25519Verifies(publicKey, nep413Hash(message, recipient, nonce), signature);
 }
 
-/** PKCS#8 wrapping of a 32-byte Ed25519 seed. */
-const PKCS8_ED25519 = Uint8Array.from([
-  0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20,
-]);
-
-/** The Ed25519 public key of a 32-byte seed. */
-export async function publicKeyOfSeed(seed: Uint8Array): Promise<Uint8Array> {
-  if (seed.length !== 32) throw new Error('an Ed25519 seed is 32 bytes');
-  const key = await subtle().importKey('pkcs8', concat(PKCS8_ED25519, seed) as BufferSource, 'Ed25519', true, ['sign']);
-  const jwk = await subtle().exportKey('jwk', key);
-  return fromBase64((jwk.x as string).replace(/-/g, '+').replace(/_/g, '/').padEnd(44, '='));
-}
-
 /**
- * The wallet contract's public key: `agent ‖ tee`, 128 characters of
- * lowercase hex. What `w_init` takes and `w_public_key` returns.
+ * The wallet contract's public key: `hash(agent) ‖ hash(tee)`, 128 characters
+ * of lowercase hex. What `w_init` takes and `w_public_key` returns.
  */
-export function pairText(agentPublicKey: Uint8Array, teePublicKeyHex: string): string {
-  const tee = fromHex(teePublicKeyHex, 32);
-  if (agentPublicKey.length !== 32) throw new Error('an Ed25519 public key is 32 bytes');
-  if (toHex(agentPublicKey) === teePublicKeyHex) throw new Error('the two keys of a pair differ');
-  return toHex(agentPublicKey) + toHex(tee);
+export function pairText(agentKeyHash: Uint8Array, teeKeyHashHex: string): string {
+  const tee = fromHex(teeKeyHashHex, 32);
+  if (agentKeyHash.length !== 32) throw new Error('a key hash is 32 bytes');
+  if (toHex(agentKeyHash) === teeKeyHashHex) throw new Error('the two keys of a pair differ');
+  return toHex(agentKeyHash) + toHex(tee);
 }
 
 // ── The enclave's key, held to the keystore's statement ─────────────────────
 //
-// The coordinator carries the TEE's key of the pair from the keystore to this
-// page. A coordinator that put a key of its own there would hold both halves
-// of every wallet contract set up meanwhile. So the keystore states the key in
-// a text signed with its registration key — the key the OutLayer keystore DAO
-// approved — and the page uses the key only once that signature verifies and
-// the DAO's `is_keystore_approved` answers `true` for the key. The page builds
-// the text itself, from its own DAO, the owner and the wallet.
+// The coordinator carries the hash of the TEE's key of the pair from the
+// keystore to this page. A coordinator that put a hash of its own key there
+// would hold the enclave's half of every wallet contract set up meanwhile. So
+// the keystore states the hash in a text signed with its registration key —
+// the key the OutLayer keystore DAO approved — and the page uses the hash only
+// once that signature verifies and the DAO's `is_keystore_approved` answers
+// `true` for the key. The page builds the text itself, from its own DAO, the
+// owner, the wallet, and the one standard and the roots it knows.
 
 /** The first line of {@link teeKeyStatement}. */
-export const TEE_KEY_STATEMENT_TAG = 'OUTLAYER_WALLET_CONTRACT_TEE_KEY/V1';
+export const TEE_KEY_STATEMENT_TAG = 'OUTLAYER_WALLET_CONTRACT_TEE_KEY/V2';
+
+/** The signing standard of the wallet contract this page installs. */
+export const WALLET_STANDARD = 'wallet-two-key-ml-dsa-65';
+
+/** The roots a TEE key of a new wallet contract may come from. */
+export const KEY_ROOTS: readonly string[] = ['ckd-bls12-381:0'];
 
 /**
- * What the keystore signs about the TEE's key `teePublicKeyHex` of the wallet
- * `walletId` in the owner scope `scope`, as a keystore of the DAO `dao`: one
- * field per line, joined by `\n`, with no newline at the end.
+ * What the keystore signs about the hash `teeKeyHashHex` of the TEE's key of
+ * the wallet `walletId` in the owner scope `scope`, for a wallet contract of
+ * `standard`, derived under `root`, as a keystore of the DAO `dao`: one field
+ * per line, joined by `\n`, with no newline at the end.
  */
-export function teeKeyStatement(dao: string, scope: string, walletId: string, teePublicKeyHex: string): string {
-  return [TEE_KEY_STATEMENT_TAG, `dao:${dao}`, `scope:${scope}`, `wallet:${walletId}`, `tee:${teePublicKeyHex}`].join('\n');
+export function teeKeyStatement(
+  dao: string,
+  scope: string,
+  walletId: string,
+  standard: string,
+  root: string,
+  teeKeyHashHex: string,
+): string {
+  return [
+    TEE_KEY_STATEMENT_TAG,
+    `dao:${dao}`,
+    `scope:${scope}`,
+    `wallet:${walletId}`,
+    `standard:${standard}`,
+    `root:${root}`,
+    `tee_hash:${teeKeyHashHex}`,
+  ].join('\n');
 }
 
 /** What the setup carries about the TEE's key. */
 export interface TeeKeyAnswer {
-  tee_public_key: string;
+  /** The hash of the TEE's ML-DSA-65 key, 32 bytes in hex: the second half of the pair. */
+  tee_key_hash: string;
+  /** The standard of the wallet contract the key is for. */
+  standard: string;
+  /** The root the key comes from. */
+  root: string;
   /** `owner:<account>:<generation>`. */
   scope: string;
   /** The keystore's registration key, `ed25519:<base58>`. */
@@ -216,19 +291,27 @@ export interface TeeKeyAnswer {
 }
 
 /**
- * The TEE's key of `answer`, in hex, once an approved keystore of `daoId`
- * stated it for `owner`'s wallet `walletId`; throws with the reason otherwise.
- * The DAO is read through `rpcUrl` at the final block.
+ * The hash of the TEE's key of `answer`, in hex, once an approved keystore of
+ * `daoId` stated it for `owner`'s wallet `walletId`, this page's standard and
+ * a root it knows; throws with the reason otherwise. The DAO is read through
+ * `rpcUrl` at the final block.
  */
 export async function verifyTeeKey(rpcUrl: string, daoId: string, owner: string, walletId: string, answer: TeeKeyAnswer): Promise<string> {
-  const { tee_public_key: tee, scope, keystore_public_key: keystore, tee_key_signature: signature } = answer;
+  const { tee_key_hash: tee, standard, root, scope, keystore_public_key: keystore, tee_key_signature: signature } = answer;
   const refused = (why: string) =>
     new Error(`Do not go on: the enclave's key of this setup is not one OutLayer's keystore stated (${why}). Nothing was sent.`);
-  if (typeof tee !== 'string' || !/^[0-9a-f]{64}$/.test(tee)) throw refused('it is not a 32-byte key');
+  if (typeof tee !== 'string' || !/^[0-9a-f]{64}$/.test(tee)) throw refused('it is not the hash of a key');
+  if (standard !== WALLET_STANDARD) {
+    throw refused(`it is for a wallet contract of ${JSON.stringify(standard ?? null)}, not of ${WALLET_STANDARD}`);
+  }
+  if (typeof root !== 'string' || !KEY_ROOTS.includes(root)) {
+    throw refused(`it comes from ${JSON.stringify(root ?? null)}, a root this page does not know`);
+  }
   const prefix = `owner:${owner}:`;
   if (typeof scope !== 'string' || !scope.startsWith(prefix) || !/^[1-9][0-9]*$/.test(scope.slice(prefix.length))) {
     throw refused(`it is stated for ${JSON.stringify(scope ?? null)}, not for ${owner}`);
   }
+  if (/[\n\r:]/.test(walletId)) throw refused('the wallet id is not one a keystore states');
   let key: Uint8Array;
   try {
     if (typeof keystore !== 'string' || !keystore.startsWith('ed25519:')) throw new Error();
@@ -238,7 +321,7 @@ export async function verifyTeeKey(rpcUrl: string, daoId: string, owner: string,
   }
   if (key.length !== 32) throw refused("the keystore's key is not an ed25519 key");
   if (typeof signature !== 'string' || !/^[0-9a-f]{128}$/.test(signature)) throw refused('the statement carries no signature');
-  const statement = utf8.encode(teeKeyStatement(daoId, scope, walletId, tee));
+  const statement = utf8.encode(teeKeyStatement(daoId, scope, walletId, standard, root, tee));
   if (!ed25519Verifies(key, statement, fromHex(signature, 64))) {
     throw refused(`the keystore's signature does not state it for this wallet under ${daoId}`);
   }
@@ -255,10 +338,12 @@ export async function verifyTeeKey(rpcUrl: string, daoId: string, owner: string,
 // ── The setup link ───────────────────────────────────────────────────────────
 
 /**
- * What a setup link's fragment (`setup=<token>&to=<key>`, without `#`) names:
- * the token, and the agent's one-time X25519 key the owner's signature is sealed to. The key
- * comes in the link from the agent, never from the API. `refusal` says why a
- * link cannot be used; a fragment with no `setup` is no link (`token` '').
+ * What a setup link's fragment (`to=<hash>&setup=<token>`, without `#`) names:
+ * the token, and the SHA3-256 of the agent's one-time X-Wing key the owner's
+ * signature is sealed to. The hash comes in the link from the agent, never
+ * from the API: the API carries the key, and the page seals to it only when
+ * it has this hash. `refusal` says why a link cannot be used; a fragment with
+ * no `setup` is no link (`token` '').
  */
 export function setupLink(fragment: string): { token: string; to: string | null; refusal: string | null } {
   const params = new URLSearchParams(fragment);
@@ -266,16 +351,13 @@ export function setupLink(fragment: string): { token: string; to: string | null;
   const to = params.get('to');
   if (!token) return { token: '', to: null, refusal: null };
   const cut = 'This link is not a setup link, or it was cut short. Ask the agent for a new link.';
-  if (!/^[0-9a-f]{64}$/.test(token)) return { token, to, refusal: cut };
-  if (to === null) {
-    return {
-      token,
-      to,
-      refusal:
-        "This link is from an older agent setup: it does not name your agent's own key, the only one this page seals to. Ask your agent to update its OutLayer SDK and open a new setup.",
-    };
+  // One token and one key hash, and nothing else: of a name given twice the
+  // page would have to choose one, and the choice is the key it seals to.
+  if (params.getAll('setup').length !== 1 || params.getAll('to').length !== 1 || [...params.keys()].length !== 2) {
+    return { token, to, refusal: cut };
   }
-  if (!/^[0-9a-f]{64}$/.test(to)) return { token, to, refusal: cut };
+  if (!/^[0-9a-f]{64}$/.test(token)) return { token, to, refusal: cut };
+  if (to === null || !/^[0-9a-f]{64}$/.test(to)) return { token, to, refusal: cut };
   return { token, to, refusal: null };
 }
 
@@ -286,86 +368,104 @@ export function setupLink(fragment: string): { token: string; to: string | null;
 // the agent could not tell. It seals the owner's signature and the key that
 // made it; the agent verifies the signature, checks the key is the owner's,
 // and derives its key itself.
+//
+// The signature is the agent's seed, so it is sealed with X-Wing (ML-KEM-768
+// and X25519): whoever records the sealed bytes opens nothing with a quantum
+// computer.
+//
+//   sealed = 0x04 ‖ X-Wing ciphertext (1120) ‖ AES-256-GCM(signature(64) ‖ owner key(32)) ‖ tag(16)
+//   key    = HKDF-SHA256(X-Wing shared secret, no salt, "outlayer-custody-agent-seal-v1:" ‖ wallet id)
+//   nonce  = 12 zero bytes: a key seals one message
+//   aad    = 0x04 ‖ "outlayer:wallet-contract:agent-key:" ‖ wallet id
 
 /** The first byte of a sealed owner's signature; anything else is refused. */
-const SEALED_FORMAT = 0x03;
-const SEAL_KDF_INFO = utf8.encode('outlayer:encryption-keys:v1:seal:kdf');
-/** format, one-time key, the signature and its key, the tag. */
-const SEALED_LENGTH = 1 + 32 + 64 + 32 + 16;
+const SEALED_FORMAT = 0x04;
+/** Length of the agent's one-time X-Wing public key. */
+export const RECIPIENT_KEY_LENGTH = 1216;
+const XWING_CIPHERTEXT_LENGTH = 1120;
+/** format, the X-Wing ciphertext, the signature and its key, the tag. */
+export const SEALED_LENGTH = 1 + XWING_CIPHERTEXT_LENGTH + 64 + 32 + 16;
 
 /** What a sealed agent key is bound to: it opens for this wallet only. */
 export function agentKeyAad(walletId: string): Uint8Array {
-  return utf8.encode(`outlayer:wallet-contract:agent-key:${walletId}`);
+  return concat(Uint8Array.of(SEALED_FORMAT), utf8.encode(`outlayer:wallet-contract:agent-key:${walletId}`));
 }
 
-async function sealKey(
-  secret: CryptoKey,
-  theirPublic: Uint8Array,
-  ephemeralPublic: Uint8Array,
-  recipientPublic: Uint8Array,
-  usage: 'encrypt' | 'decrypt',
-): Promise<CryptoKey> {
-  const their = await subtle().importKey('raw', theirPublic as BufferSource, { name: 'X25519' }, false, []);
-  const shared = await subtle().deriveBits({ name: 'X25519', public: their }, secret, 256);
-  const hkdf = await subtle().importKey('raw', shared, 'HKDF', false, ['deriveKey']);
-  return subtle().deriveKey(
-    {
-      name: 'HKDF',
-      hash: 'SHA-256',
-      salt: new Uint8Array(0),
-      info: concat(SEAL_KDF_INFO, ephemeralPublic, recipientPublic) as BufferSource,
-    },
-    hkdf,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    [usage],
-  );
+/** The AES-256-GCM key of one seal: of this shared secret and this wallet. */
+async function sealKey(shared: Uint8Array, walletId: string, usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
+  const key = hkdf(sha256, shared, undefined, utf8.encode(`outlayer-custody-agent-seal-v1:${walletId}`), 32);
+  try {
+    return await subtle().importKey('raw', key as BufferSource, { name: 'AES-GCM' }, false, [usage]);
+  } finally {
+    key.fill(0);
+    shared.fill(0);
+  }
+}
+
+/**
+ * The agent's one-time key the API carries, as bytes, when it is the key the
+ * link names: `to` is its SHA3-256, and a key with another hash is not the
+ * agent's. `null` otherwise.
+ */
+export function recipientKeyOfLink(recipientPublicKeyBase64: string, to: string): Uint8Array | null {
+  const recipient = base64Bytes(recipientPublicKeyBase64, RECIPIENT_KEY_LENGTH);
+  return recipient && toHex(sha3_256(recipient)) === to ? recipient : null;
 }
 
 /**
  * Seal the owner's signature (64 bytes) and the Ed25519 public key that made
- * it (32 bytes) to the agent's one-time X25519 public key. The format is the
- * SDK's (`sealWith`, first byte 0x03): a fresh key pair per message, so the
- * nonce is zero.
+ * it (32 bytes) to the agent's one-time X-Wing public key `recipient`, for
+ * the wallet `walletId`. A fresh encapsulation per message, so the nonce is
+ * zero; `randomness` (64 bytes) is the browser's own unless a test gives it.
  */
 export async function sealAgentKey(
-  recipientPublicKeyHex: string,
+  recipient: Uint8Array,
   signature: Uint8Array,
   signerPublicKey: Uint8Array,
   walletId: string,
+  randomness?: Uint8Array,
 ): Promise<Uint8Array> {
   if (signature.length !== 64) throw new Error('an Ed25519 signature is 64 bytes');
   if (signerPublicKey.length !== 32) throw new Error('an Ed25519 public key is 32 bytes');
-  const recipient = fromHex(recipientPublicKeyHex, 32);
-  const ephemeral = (await subtle().generateKey({ name: 'X25519' }, false, ['deriveBits'])) as CryptoKeyPair;
-  const ephemeralPublic = new Uint8Array(await subtle().exportKey('raw', ephemeral.publicKey));
-  const key = await sealKey(ephemeral.privateKey, recipient, ephemeralPublic, recipient, 'encrypt');
+  if (recipient.length !== RECIPIENT_KEY_LENGTH) throw new Error(`an X-Wing public key is ${RECIPIENT_KEY_LENGTH} bytes`);
+  if (randomness && randomness.length !== 64) throw new Error('an X-Wing encapsulation takes 64 random bytes');
+  const own = randomness ? null : globalThis.crypto.getRandomValues(new Uint8Array(64));
+  let encapsulated: { cipherText: Uint8Array; sharedSecret: Uint8Array };
+  try {
+    encapsulated = xwing.encapsulate(recipient, randomness ?? (own as Uint8Array));
+  } catch {
+    throw new Error("the agent's one-time key is not an X-Wing public key");
+  }
+  own?.fill(0);
+  const key = await sealKey(encapsulated.sharedSecret, walletId, 'encrypt');
+  const plain = concat(signature, signerPublicKey);
   const sealed = await subtle().encrypt(
     { name: 'AES-GCM', iv: new Uint8Array(12), additionalData: agentKeyAad(walletId) as BufferSource },
     key,
-    concat(signature, signerPublicKey) as BufferSource,
+    plain as BufferSource,
   );
-  return concat(Uint8Array.of(SEALED_FORMAT), ephemeralPublic, new Uint8Array(sealed));
+  plain.fill(0);
+  return concat(Uint8Array.of(SEALED_FORMAT), encapsulated.cipherText, new Uint8Array(sealed));
 }
 
 /**
- * Open what {@link sealAgentKey} sealed, with the recipient's key pair: the
- * signature and its public key. A seal of anything else is refused.
+ * Open what {@link sealAgentKey} sealed, with the recipient's 32-byte X-Wing
+ * secret: the signature and its public key. A seal of anything else is
+ * refused.
  */
 export async function openAgentKey(
-  recipient: CryptoKeyPair,
+  recipientSecret: Uint8Array,
   sealed: Uint8Array,
   walletId: string,
 ): Promise<{ signature: Uint8Array; publicKey: Uint8Array }> {
   if (sealed[0] !== SEALED_FORMAT || sealed.length !== SEALED_LENGTH) throw new Error("not a sealed owner's signature");
-  const ephemeralPublic = sealed.slice(1, 33);
-  const recipientPublic = new Uint8Array(await subtle().exportKey('raw', recipient.publicKey));
-  const key = await sealKey(recipient.privateKey, ephemeralPublic, ephemeralPublic, recipientPublic, 'decrypt');
+  const shared = xwing.decapsulate(sealed.slice(1, 1 + XWING_CIPHERTEXT_LENGTH), recipientSecret);
+  const key = await sealKey(shared, walletId, 'decrypt');
   const opened = new Uint8Array(
     await subtle().decrypt(
       { name: 'AES-GCM', iv: new Uint8Array(12), additionalData: agentKeyAad(walletId) as BufferSource },
       key,
-      sealed.slice(33) as BufferSource,
+      sealed.slice(1 + XWING_CIPHERTEXT_LENGTH) as BufferSource,
     ),
   );
   return { signature: opened.slice(0, 64), publicKey: opened.slice(64) };
@@ -374,7 +474,7 @@ export async function openAgentKey(
 // ── Installing the wallet contract ───────────────────────────────────────────
 
 /** The published build of the two-key wallet contract, by its code hash. */
-export const WALLET_CONTRACT_CODE_HASH = '651XC7DH8J4Xczf8JKXH9pyveBY8ZuNCfy5HZ3SvuSiL';
+export const WALLET_CONTRACT_CODE_HASH = '7kAGM1qsPXaU2dL7vaUxwM3K4UhHmsq68HPtpbuUvga9';
 
 /** What a new account for an agent is created with: its storage and a margin. */
 export const AGENT_ACCOUNT_DEPOSIT_YOCTO = BigInt('500000000000000000000000'); // 0.5 NEAR
@@ -457,7 +557,7 @@ function borshString(text: string): Uint8Array {
   return concat(u32le(bytes.length), bytes);
 }
 
-/** The Borsh of the two-key contract's `State::new(pair)`; `pair` is the 128-hex text form. */
+/** The Borsh of the two-key contract's `State::new(pair)`; `pair` is the two key hashes in the 128-hex text form. */
 export function stateBytes(pair: string): Uint8Array {
   const keys = fromHex(pair, 64);
   return concat(
@@ -742,8 +842,10 @@ export async function createDeterministicAccount(rpcUrl: string, key: KeyPair, o
 /** The wallet contract a wallet has already, as the setup reports it. */
 export interface CurrentContract {
   account_id: string;
-  /** The agent's Ed25519 public key in the contract's pair, in hex. */
+  /** The agent's ML-DSA-65 public key, in base64. */
   agent_public_key: string;
+  /** Its hash in the contract's pair, 32 bytes in hex. */
+  agent_key_hash: string;
 }
 
 /**
@@ -756,11 +858,11 @@ export interface CurrentContract {
  */
 export function otherKeyRefusal(
   current: CurrentContract | null,
-  agentPublicKeyHex: string,
+  agentKeyHashHex: string,
   owner: string,
   signedWith: string,
 ): string | null {
-  if (!current || current.agent_public_key === agentPublicKeyHex) return null;
+  if (!current || current.agent_key_hash === agentKeyHashHex) return null;
   return (
     `This wallet's agent key was made with another key of ${owner}: the key ${signedWith} makes a different one. ` +
     `Sign again with the full-access key you used when you set this wallet up. ` +
@@ -770,13 +872,13 @@ export function otherKeyRefusal(
 
 /**
  * Whether a setup can name `account` for `owner`'s wallet of the pair `pair`
- * (the agent's key and the enclave's verified key, as `pairText` makes it):
+ * (the hashes of the agent's key and the enclave's verified key, as `pairText`
+ * makes it):
  * the owner's own account, a sub-account of it, or the `0s` address of that
  * pair on the published build, computed here. Nothing the API says about an
  * account counts: any other `0s` address is another contract, whatever its
- * `w_public_key` answers. An account the agent named itself
- * (`PUT /wallet/v1/contract`) is none of these, and its key is handed over by
- * no setup.
+ * `w_public_key` answers. An account the agent named
+ * (`PUT /wallet/v1/contract`) is held to the same rule by the API.
  */
 export function setupCanName(account: string, owner: string, pair: string): boolean {
   if (/^0s[0-9a-f]{40}$/.test(account)) return account === deterministicAccount(pair);

@@ -18,11 +18,11 @@ const LIB = code('lib/wallet-contract.ts');
 
 /** The steps that reach a wallet or send a transaction, each a function of the page, and the
  *  prop of the screen whose one button it is. */
-const STEPS = ['deriveKey', 'createWallet'];
-const BUTTON_OF = { deriveKey: 'onSign', createWallet: 'onCreate' };
+const STEPS = ['deriveKey', 'createWallet', 'giveKey'];
+const BUTTON_OF = { deriveKey: 'onSign', createWallet: 'onCreate', giveKey: 'onGive' };
 
-/** The page's own work after the owner's transaction: no wallet, called from createWallet alone. */
-const FOLLOWERS = ['install', 'handOver'];
+/** The page's own work after the owner's click: no wallet, called from the steps that own it. */
+const FOLLOWERS = { install: ['createWallet'], handOver: ['createWallet', 'giveKey'] };
 
 /** The body of every `useEffect(() => { … }, [deps])` in the page. */
 function effects(text) {
@@ -56,8 +56,10 @@ test('the library opens no wallet', () => {
   }
 });
 
-test('the wallet is asked once for a signature and once for a transaction', () => {
-  assert.equal(PAGE.match(/await signMessage\(/g)?.length, 1);
+test("the wallet is asked for the agent's key, for the owner's word on a hand-over and for one transaction", () => {
+  assert.equal(PAGE.match(/await signMessage\(/g)?.length, 2);
+  assert.equal(PAGE.match(/await signMessage\(\{ message, recipient: AGENT_KEY_RECIPIENT, /g)?.length, 1);
+  assert.equal(PAGE.match(/await signMessage\(\{ message, recipient: HANDOVER_RECIPIENT, nonce: toBase64\(handoverNonce\(token\)\) \}\)/g)?.length, 1);
   assert.equal(PAGE.match(/await signAndSendTransaction\(/g)?.length, 1);
   assert.equal(PAGE.match(/await sendAsAccount\(/g)?.length, 1, 'the installing transaction is sent in one place');
 });
@@ -82,43 +84,67 @@ test("the page's own work follows the owner's transaction inside one step, and o
     const next = PAGE.indexOf('\n  const ', at + 1);
     return PAGE.slice(at, next === -1 ? undefined : next);
   };
-  for (const follower of FOLLOWERS) {
+  for (const [follower, steps] of Object.entries(FOLLOWERS)) {
     for (const opens of ['signAndSendTransaction', 'signMessage']) {
       assert.ok(!body(follower).includes(opens), `${follower} opens a wallet`);
     }
-    const calls = PAGE.match(new RegExp(`\\b${follower}\\(`, 'g'))?.length ?? 0;
-    const inCreate = body('createWallet').match(new RegExp(`\\b${follower}\\(`, 'g'))?.length ?? 0;
-    assert.equal(calls, inCreate, `${follower} is called outside createWallet`);
-    assert.ok(inCreate >= 1, `${follower} is not called from createWallet`);
+    const count = (text) => text.match(new RegExp(`\\b${follower}\\(`, 'g'))?.length ?? 0;
+    const inSteps = steps.map((step) => count(body(step)));
+    assert.equal(count(PAGE), inSteps.reduce((a, b) => a + b, 0), `${follower} is called outside ${steps.join(' and ')}`);
+    for (const [i, step] of steps.entries()) assert.ok(inSteps[i] >= 1, `${follower} is not called from ${step}`);
   }
   assert.ok(body('createWallet').indexOf('signAndSendTransaction') < body('createWallet').indexOf('install('), 'the wallet first');
 });
 
-test("step 2 opens the wallet before it waits on anything", () => {
-  const at = PAGE.indexOf('const createWallet = ');
-  const body = PAGE.slice(at, PAGE.indexOf('signAndSendTransaction', at)).replace(/await\s*$/, '');
-  assert.ok(!/\bawait\b/.test(body), 'an await precedes the wallet in createWallet: the click would lose its activation');
+test("step 2 and the owner's word open the wallet before they wait on anything", () => {
+  for (const [step, opens] of [['createWallet', 'signAndSendTransaction'], ['giveKey', 'signMessage']]) {
+    const at = PAGE.indexOf(`const ${step} = `);
+    const body = PAGE.slice(at, PAGE.indexOf(opens, at)).replace(/await\s*$/, '');
+    assert.ok(!/\bawait\b/.test(body), `an await precedes the wallet in ${step}: the click would lose its activation`);
+  }
+});
+
+test("a wallet that has a wallet contract hands its key over only with the owner's word", () => {
+  const create = PAGE.slice(PAGE.indexOf('const createWallet = '), PAGE.indexOf('const giveKey = '));
+  assert.deepEqual(create.match(/handOver\([^)]*\)/g), ['handOver(account, null)', 'handOver(account, null)'], 'createWallet hands over without a word');
+  assert.equal(create.match(/if \(hasContract\(\)\) return;|!hasContract\(\)\)/g)?.length, 2, 'each hand-over of createWallet is for a wallet with no contract');
+  assert.ok(/\? handOnly && recordedAccount\s*\? 'give'/.test(PAGE), "a wallet with a contract ends step 2 on the owner's word");
+  assert.ok(/\.\.\.\(word \? \{ owner_signature: word \} : \{\}\)/.test(PAGE), 'the word goes with the hand-over');
 });
 
 
 test("the agent's key is sealed to the link's key alone, and the enclave's key is the keystore's statement", () => {
-  assert.ok(!PAGE.includes('recipient_public_key'), 'the page reads a recipient key from the API');
+  // the API carries the agent's one-time key; the page takes it only through the link's hash
+  const reads = PAGE.match(/\S*\.recipient_public_key\S*/g) ?? [];
+  assert.equal(reads.length, 2, "the API's recipient key is read on the first answer and before the seal");
+  for (const read of reads) assert.ok(/^!?recipientKeyOfLink\(String\(/.test(read), `${read}: the API's key is used unchecked`);
+  assert.equal(PAGE.match(/recipientKeyOfLink\([^)]*\), to\)/g)?.length, 2, "the key is held to the link's `to`");
   assert.equal(PAGE.match(/sealAgentKey\(/g)?.length, 1, 'the agent key is sealed in one place');
-  assert.ok(/sealAgentKey\(to, /.test(PAGE), "the agent's key is sealed to the link's `to`");
+  assert.ok(/sealAgentKey\(recipient, /.test(PAGE), "the agent's key is sealed to the key the link names");
+  const hand = PAGE.slice(PAGE.indexOf('const handOver = async'), PAGE.indexOf('const landed = async'));
+  assert.ok(
+    hand.indexOf('const recipient = recipientKeyOfLink(') >= 0 &&
+      hand.indexOf('if (!recipient) throw new Error(NOT_THE_LINKS_KEY)') < hand.indexOf('sealAgentKey('),
+    'a key the link does not name stops the hand-over before anything is sealed',
+  );
   assert.ok(PAGE.includes('setupLink('), 'the page reads the link with setupLink');
-  assert.ok(!/pairText\([^)]*tee_public_key/.test(PAGE), "the pair is made from the API's key unchecked");
+  assert.ok(!/pairText\([^)]*tee_key_hash/.test(PAGE), "the pair is made from the API's hash unchecked");
   const pairAt = PAGE.indexOf('pairText(');
   const verifyAt = PAGE.indexOf('await verifyTeeKey(');
   assert.ok(verifyAt >= 0 && verifyAt < pairAt, "the enclave's key is verified before the pair is made");
-  assert.ok(/pairText\(agentPublicKey, teeKey\)/.test(PAGE), 'the pair takes the verified key');
+  assert.ok(/pairText\(keyHash\(agentPublicKey\), teeKeyHash\)/.test(PAGE), 'the pair takes the hash of the derived key and the verified hash');
+  assert.ok(/const teeKeyHash = await verifyTeeKey\(/.test(PAGE), "the enclave's hash is the verified statement's");
   assert.ok(PAGE.includes('getVaultNetworkConfig(network).keystoreDaoId'), "the DAO is the page's own, by network");
 });
 
 test("the page hands over the owner's signature it verified, never a key it derived", () => {
-  assert.ok(/sealAgentKey\(to, ownerSignature\.signature, ownerSignature\.publicKey, /.test(PAGE), 'the signature and its key are sealed');
+  assert.ok(/sealAgentKey\(recipient, ownerSignature\.signature, ownerSignature\.publicKey, /.test(PAGE), 'the signature and its key are sealed');
+  assert.ok(/agent_public_key: toBase64\(agentKey\)/.test(PAGE), "the API is given the agent's public key, never its seed");
+  assert.ok(/agentSeed\.fill\(0\)/.test(PAGE), 'the seed is wiped once the public key is made');
+  assert.ok(!/setAgentSeed|useState<[^>]*Seed/.test(PAGE), 'the seed is kept in no state');
   const verifyAt = PAGE.indexOf('await verifyNep413(');
   const fullAccessAt = PAGE.indexOf('await isFullAccessKey(');
-  const seedAt = PAGE.indexOf('await agentKeySeed(');
+  const seedAt = PAGE.indexOf('agentKeySeed(signature, ');
   assert.ok(verifyAt >= 0 && fullAccessAt >= 0 && seedAt >= 0, 'the page verifies the signature, checks its key and derives the key');
   assert.ok(verifyAt < seedAt && fullAccessAt < seedAt, 'the signature is verified, and its key checked, before the key is derived');
   assert.ok(/verifyNep413\(signerKey, signature, message, AGENT_KEY_RECIPIENT, AGENT_KEY_NONCE\)/.test(PAGE), 'over the message the page built');
@@ -129,7 +155,7 @@ test("the owner and the wallet are the first answer's for the whole flow, and th
   const open = PAGE.slice(PAGE.indexOf('const requireOpen = async'), PAGE.indexOf('const deriveKey ='));
   assert.ok(/read\.owner !== pinned\.current\.owner \|\| read\.wallet_id !== pinned\.current\.walletId/.test(open), 'a later answer naming others stops the flow');
   assert.ok(open.indexOf('throw new Error') < open.indexOf('setSetup(read)'), 'the other answer is never taken');
-  assert.ok(!PAGE.includes('setup.tee_public_key'), "the API's enclave key is shown before it is checked");
+  assert.ok(!PAGE.includes('setup.tee_key_hash'), "the API's enclave key is shown before it is checked");
 });
 
 test('the account shown as ready is the one the page computed and read on chain, never one the API names', () => {

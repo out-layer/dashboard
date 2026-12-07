@@ -468,12 +468,10 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
             </p>
           </Done>
           <p className="text-sm text-foreground">
-            Next: set what the agent may do with it. Until you set a policy, the agent can move everything the wallet holds.
+            Next: set what the agent may do with it. Until you set a policy, the agent can move everything the wallet holds. Your agent
+            sends you the link to its policy page.
           </p>
           <div className="flex flex-wrap gap-3">
-            <a href="/wallet/manage" className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90">
-              Set the agent&apos;s policy
-            </a>
             <a href="/exit" className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted">
               Your exit settings
             </a>
@@ -553,7 +551,7 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
       <LinkSteps current={2} fee={fee} />
       <Section
         title="Create the agent's wallet"
-        about="Your wallet asks for one signature, not a transaction: it costs nothing and moves nothing. After it the agent's key runs the new wallet, within the policy you set."
+        about="Your wallet signs a message that creates the agent's wallet and gives the agent its key. From then on the agent works with this wallet, within the policy you set."
       >
         {trust}
         <Button disabled={busy} onClick={() => void create()}>

@@ -6,9 +6,8 @@
  * a wallet by itself.
  */
 
-import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { Button, buttonVariants } from '@/components/ui/button';
+import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 
 export type Where = 'deterministic' | 'sub-account' | 'own-account';
@@ -70,9 +69,8 @@ export function AccountOptions(props: {
     </label>
   );
   return (
-    <details className={more}>
-      <summary>Other options: the account the wallet is on</summary>
-      <fieldset disabled={disabled} className="mt-3 grid gap-2">
+    <fieldset disabled={disabled} className="grid gap-2">
+      <legend className="mb-2 text-sm font-medium text-foreground">Where your agent&apos;s wallet lives</legend>
         {option(
           'deterministic',
           <>
@@ -108,8 +106,7 @@ export function AccountOptions(props: {
             the two signatures.
           </>,
         )}
-      </fieldset>
-    </details>
+    </fieldset>
   );
 }
 
@@ -127,14 +124,17 @@ export function SignScreen(props: {
   return (
     <Screen step="Step 1 of 2" title="Sign to make your agent's key">
       <p className="text-sm text-muted-foreground">
-        A signature, not a transaction: it costs nothing and stores nothing on chain. The signature is your agent&apos;s key:
-        this page seals it to the one-time key your agent&apos;s link names, OutLayer carries the sealed bytes and cannot open
-        them, and records only the agent&apos;s public key and the account. You can make the same key again any time by signing
-        again. A signature that leaked cannot be taken back: set up a new wallet and move the funds.
+        Your wallet signs one message, and that signature becomes your agent&apos;s own key. The page seals it so that only your
+        agent can open it. Sign only on a link your own agent gave you: whoever made the link receives the key.
       </p>
-      <p className="text-sm text-muted-foreground">
-        Sign only on a link your own agent gave you: whoever made the link receives your agent&apos;s key.
-      </p>
+      <details className={more}>
+        <summary>How the key is made and kept</summary>
+        <p className="mt-2">
+          OutLayer carries the sealed bytes and cannot open them; it records only the agent&apos;s public key and the account. You
+          make the same key again any time by signing the same message with the same key of your account. A signature that leaked
+          cannot be taken back: set up a new wallet and move the funds.
+        </p>
+      </details>
       {mismatch && (
         <div className="space-y-3 rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm">
           <p className="text-destructive-text">{mismatch.why}</p>
@@ -175,7 +175,7 @@ export function CreateScreen(props: {
         </Button>
         {onBack && (
           <Button variant="ghost" disabled={busy} onClick={onBack}>
-            Sign with another key
+            Back
           </Button>
         )}
       </div>
@@ -205,12 +205,11 @@ export function ReadyScreen(props: { account: string; copied: boolean; onCopy: (
     <Screen title="Your agent's wallet is ready">
       <p className="break-all rounded-md border border-border bg-background p-3 font-mono text-sm text-foreground">{account}</p>
       <p className="text-sm text-muted-foreground">
-        The key is sealed for your agent, which collects it within 24 hours and then uses this wallet. Set what it may do before you send funds: with no policy your agent can already move whatever is on this wallet.
+        The key is sealed for your agent, which collects it within 24 hours and then uses this wallet. Set what it may do before you
+        send funds: with no policy your agent can already move whatever is on this wallet. Your agent sends you the link to its policy
+        page.
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <Link href="/wallet/manage" className={buttonVariants()}>
-          Set what the agent may do
-        </Link>
         <Button variant="outline" onClick={onCopy}>
           {copied ? 'Address copied' : 'Copy the address, to send funds'}
         </Button>

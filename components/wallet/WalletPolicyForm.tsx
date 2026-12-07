@@ -29,6 +29,9 @@ export interface WalletPolicyFormProps {
   apiKeyHash?: string;
   knownKeyHashes?: Map<string, string>;
   onSaveKey?: (apiKey: string) => void;
+  /** Whether the policy being written leaves this browser's key out, and how to change that. */
+  browserKeyDropped?: boolean;
+  onDropBrowserKey?: (drop: boolean) => void;
   /** The "When must it ask you first?" section: its state is the page's. */
   approval: ReactNode;
   /** The raw JSON editor, in a fold of its own under the form. */
@@ -112,6 +115,8 @@ export function WalletPolicyForm({
   apiKeyHash,
   knownKeyHashes,
   onSaveKey,
+  browserKeyDropped,
+  onDropBrowserKey,
   approval,
   jsonEditor,
 }: WalletPolicyFormProps) {
@@ -442,7 +447,7 @@ export function WalletPolicyForm({
         <Section
           step={5}
           title="Which keys run the wallet?"
-          hint="The API keys the policy names are the only ones that work once it is stored. The key you are using is always named."
+          hint="The API keys the policy names are the only ones that work once it is stored. The key this browser uses is named unless you remove it."
         >
           <AuthorizedKeysSection
             additionalKeyHashes={policyForm.additional_key_hashes}
@@ -450,6 +455,8 @@ export function WalletPolicyForm({
             apiKeyHash={apiKeyHash}
             knownKeyHashes={knownKeyHashes}
             onSaveKey={onSaveKey}
+            browserKeyDropped={browserKeyDropped}
+            onDropBrowserKey={onDropBrowserKey}
           />
         </Section>
       </div>

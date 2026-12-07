@@ -19,6 +19,14 @@ interface AuthorizedKeysSectionProps {
    * decides when: a key works only once the policy naming it is stored.
    */
   onSaveKey?: (apiKey: string) => void;
+  /** Whether the policy being written leaves this browser's key out. */
+  browserKeyDropped?: boolean;
+  /**
+   * Leave this browser's key out of the policy, or keep it: the key of a lost
+   * machine can be this browser's, when the owner once opened the agent's link
+   * with its key. Without it the policy page takes the key away.
+   */
+  onDropBrowserKey?: (drop: boolean) => void;
 }
 
 const FIELD =
@@ -43,6 +51,8 @@ export function AuthorizedKeysSection({
   apiKeyHash,
   knownKeyHashes,
   onSaveKey,
+  browserKeyDropped = false,
+  onDropBrowserKey,
 }: AuthorizedKeysSectionProps) {
   const [adding, setAdding] = useState(false);
   /** Which of the two quiet ways in is open, beside generating. */
@@ -112,11 +122,26 @@ export function AuthorizedKeysSection({
       <ul className="divide-y divide-border rounded-md border border-border">
         {apiKeyHash && (
           <li className="flex items-center justify-between gap-3 px-3 py-2">
-            <span className="min-w-0 text-sm text-foreground">
+            <span className={`min-w-0 text-sm ${browserKeyDropped ? 'text-muted-foreground line-through' : 'text-foreground'}`}>
               This browser&apos;s key
               <span className="ml-2 font-mono text-xs text-faint-foreground">{fingerprint(apiKeyHash)}</span>
             </span>
-            <span className="shrink-0 text-xs text-muted-foreground">always on the list</span>
+            {browserKeyDropped ? (
+              <span className="flex shrink-0 items-center gap-2 text-xs">
+                <span className="text-destructive-text">Removed when the policy is stored: this browser then no longer opens the wallet.</span>
+                <button type="button" onClick={() => onDropBrowserKey?.(false)} className={QUIET}>
+                  Keep
+                </button>
+              </span>
+            ) : onDropBrowserKey && hashes.length > 0 ? (
+              <button type="button" onClick={() => onDropBrowserKey(true)} className={`shrink-0 ${QUIET}`}>
+                Remove
+              </button>
+            ) : (
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {onDropBrowserKey ? 'add another key before you remove it' : 'always on the list'}
+              </span>
+            )}
           </li>
         )}
         {hashes.map((hash) => (
@@ -152,9 +177,15 @@ export function AuthorizedKeysSection({
       </ul>
 
       {!adding ? (
-        <button type="button" onClick={() => setAdding(true)} className={`mt-2 ${QUIET}`}>
-          Add or replace a key
-        </button>
+        <>
+          <button type="button" onClick={() => setAdding(true)} className={`mt-2 ${QUIET}`}>
+            Add a key
+          </button>
+          <p className="mt-1 text-xs text-muted-foreground">
+            To replace a key, a lost one too, add the new key, then remove the old one from the list: a key the stored policy does not name
+            stops working.
+          </p>
+        </>
       ) : (
         <div className="mt-3 rounded-md border border-border p-3">
           {fresh ? (

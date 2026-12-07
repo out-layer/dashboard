@@ -5,7 +5,7 @@ import { useSearchParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useNearWallet } from '@/contexts/NearWalletContext';
 import { getCoordinatorApiUrl } from '@/lib/api';
-import { saveWalletKey, getWalletKey, walletsSavedForKey } from '@/lib/wallet-keys';
+import { saveWalletKey, getWalletKey, removeWalletKey, walletsSavedForKey } from '@/lib/wallet-keys';
 import { untilShown } from '@/lib/payment-key-landing';
 import {
   preparePolicyWrite,
@@ -67,6 +67,8 @@ interface WalletInfo {
   address: string;
   /** The customer vault the wallet's keys derive from, when it has one. */
   vault_id?: string | null;
+  /** The wallet's wallet contract (on-chain custody), when it has one: where the agent's money is. */
+  contract?: string | null;
 }
 
 /**
@@ -300,6 +302,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
    * opens nothing, and this page would lock itself out.
    */
   const [nextBrowserKey, setNextBrowserKey] = useState<string | null>(null);
+  /** The policy being written leaves this browser's key out: once stored, this browser no longer opens the wallet. */
+  const [dropBrowserKey, setDropBrowserKey] = useState(false);
   /** A key a sent write adds, kept on screen while the chain does not show the write yet. */
   const [unconfirmedKey, setUnconfirmedKey] = useState<string | null>(null);
 
@@ -350,7 +354,7 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
     setJsonEdited,
     resetJson,
   } = usePolicyForm({
-    apiKeyHash,
+    apiKeyHash: dropBrowserKey ? undefined : apiKeyHash,
     storedPolicy,
     augmentPolicy: useCallback((built: Record<string, unknown>) => {
       const base = policyFrozen ? { ...built, frozen: true } : built;
@@ -433,16 +437,19 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
       setChainBlock(null);
       try {
         const headers = { Authorization: `Bearer ${apiKey}` };
-        const [addressResp, tokensResp] = await Promise.all([
+        const [addressResp, tokensResp, contractResp] = await Promise.all([
           fetch(`${coordinatorUrl}/wallet/v1/address?chain=near`, { headers }),
           fetch(`${coordinatorUrl}/wallet/v1/tokens`, { headers }).catch(() => null),
+          fetch(`${coordinatorUrl}/wallet/v1/contract`, { headers }).catch(() => null),
         ]);
         if (!addressResp.ok) {
           const data = await addressResp.json().catch(() => ({}));
           throw new Error(data.message || `The wallet could not be read (HTTP ${addressResp.status})`);
         }
         const data = await addressResp.json();
-        const info: WalletInfo = { wallet_id: data.wallet_id, address: data.address, vault_id: data.vault_id ?? null };
+        const contractData = contractResp && contractResp.ok ? await contractResp.json().catch(() => null) : null;
+        const contract = typeof contractData?.account_id === 'string' ? contractData.account_id : null;
+        const info: WalletInfo = { wallet_id: data.wallet_id, address: data.address, vault_id: data.vault_id ?? null, contract };
         // This browser saved the key for a wallet: the API must name that wallet.
         const savedFor = walletsSavedForKey(apiKey);
         if (savedFor.some((pubkey) => pubkey !== `ed25519:${info.address}`)) {
@@ -696,7 +703,13 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
       setPendingWrite(null);
       setUnconfirmedKey(null);
       setChain(landed.state);
-      saveWalletKey(write.write.walletPubkey, nextBrowserKey ?? apiKey);
+      if (dropBrowserKey && !nextBrowserKey) {
+        // The policy no longer names this browser's key: forget it here as well.
+        removeWalletKey(write.write.walletPubkey);
+        setNotice('This browser\'s key was removed from the policy: this browser no longer opens the wallet.');
+      } else {
+        saveWalletKey(write.write.walletPubkey, nextBrowserKey ?? apiKey);
+      }
       setExistingPolicy(true);
       setStored(true);
       window.scrollTo({ top: 0 });
@@ -822,7 +835,16 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
           <section className="rounded-lg border border-border bg-card p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-foreground">The policy is on chain</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              <AgentChip account={walletInfo.address} className="font-mono" /> now signs only what the policy permits.
+              {walletInfo.contract ? (
+                <>
+                  The wallet contract <AgentChip account={walletInfo.contract} className="font-mono" /> and the working account{' '}
+                  <AgentChip account={walletInfo.address} className="font-mono" /> now move only what the policy permits.
+                </>
+              ) : (
+                <>
+                  <AgentChip account={walletInfo.address} className="font-mono" /> now signs only what the policy permits.
+                </>
+              )}{' '}
               You, <span className="font-mono">{owner}</span>, are its owner.
             </p>
             <ul className="mt-3 space-y-1 text-sm text-foreground">
@@ -834,8 +856,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
               </ul>
             )}
             <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-              <Link href={`/wallet/fund?to=${encodeURIComponent(walletInfo.address)}`} className="text-accent-text hover:underline">
-                Fund the wallet
+              <Link href={`/wallet/fund?to=${encodeURIComponent(walletInfo.contract ?? walletInfo.address)}`} className="text-accent-text hover:underline">
+                {walletInfo.contract ? 'Fund the wallet contract' : 'Fund the wallet'}
               </Link>
               <button type="button" onClick={() => setStored(false)} className="text-accent-text hover:underline">
                 Change the policy
@@ -1191,8 +1213,22 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
         <div className="min-w-0">
       <div className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
         <span className="text-muted-foreground">
-          Agent wallet <AgentChip account={walletInfo.address} className="font-mono" />
+          {walletInfo.contract ? (
+            <>
+              Wallet contract <AgentChip account={walletInfo.contract} className="font-mono" />{' '}
+              <span className="text-xs">the agent&apos;s money</span>
+            </>
+          ) : (
+            <>
+              Agent wallet <AgentChip account={walletInfo.address} className="font-mono" />
+            </>
+          )}
         </span>
+        {walletInfo.contract && (
+          <span className="text-muted-foreground">
+            Working account <AgentChip account={walletInfo.address} className="font-mono" /> <span className="text-xs">pays the gas</span>
+          </span>
+        )}
         <span className="text-muted-foreground">
           Owner <span className="font-mono text-foreground">{owner}</span>
         </span>
@@ -1301,6 +1337,8 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
           apiKeyHash={apiKeyHash}
           knownKeyHashes={knownKeyHashes}
           onSaveKey={setNextBrowserKey}
+          browserKeyDropped={dropBrowserKey}
+          onDropBrowserKey={setDropBrowserKey}
           approval={approval}
           jsonEditor={
             <PolicyJsonEditor

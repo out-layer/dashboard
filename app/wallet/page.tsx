@@ -385,10 +385,12 @@ function AgentPolicy({ apiKey }: { apiKey: string }) {
   const startingForm = useCallback(
     (kind: 'protected' | 'custom', address: string, catalog: PolicyToken[] | null): PolicyForm => {
       if (kind === 'custom') return DEFAULT_POLICY;
-      const usdc = (catalog ?? []).find((t) => t.symbol === 'USDC' && t.chain.split(', ').includes('near'));
+      // The catalog is 1Click's, which lists mainnet assets: on testnet its USDC
+      // is no token of this network, and the protected start opens NEAR alone.
+      const usdc = network === 'mainnet' ? (catalog ?? []).find((t) => t.symbol === 'USDC' && t.chain.split(', ').includes('near')) : undefined;
       return protectedAgentPolicy({ ownerAccount: owner, walletAccount: address, tokens: usdc ? [usdc.key] : [] });
     },
-    [owner],
+    [owner, network],
   );
 
   /** Put the addresses the link asked for on the form's list, and say what happened to each. */

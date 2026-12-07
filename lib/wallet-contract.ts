@@ -741,6 +741,20 @@ export async function accountExists(rpcUrl: string, accountId: string): Promise<
   }
 }
 
+/** The NEAR an account holds (yoctoNEAR, unlocked), or `null` when the chain does not show the account. */
+export async function nearBalance(rpcUrl: string, accountId: string): Promise<bigint | null> {
+  try {
+    const account = (await rpc(rpcUrl, 'query', { request_type: 'view_account', finality: 'final', account_id: accountId })) as { amount?: string };
+    return typeof account.amount === 'string' && /^\d+$/.test(account.amount) ? BigInt(account.amount) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What an agent with a wallet contract keeps on its gas account, and the level under which it asks for more (yoctoNEAR). */
+export const GAS_KEEP_YOCTO = BigInt('500000000000000000000000'); // 0.5 NEAR
+export const GAS_LOW_YOCTO = BigInt('350000000000000000000000'); // 0.35 NEAR
+
 /** Whether `publicKey` is an access key of `accountId`. */
 export async function hasAccessKey(rpcUrl: string, accountId: string, publicKey: string): Promise<boolean> {
   try {

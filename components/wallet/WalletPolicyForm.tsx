@@ -32,6 +32,8 @@ export interface WalletPolicyFormProps {
   /** Whether the policy being written leaves this browser's key out, and how to change that. */
   browserKeyDropped?: boolean;
   onDropBrowserKey?: (drop: boolean) => void;
+  /** A wallet contract's agent: its API keys sit under Advanced, not among the steps. */
+  keysInAdvanced?: boolean;
   /** The "When must it ask you first?" section: its state is the page's. */
   approval: ReactNode;
   /** The raw JSON editor, in a fold of its own under the form. */
@@ -117,10 +119,24 @@ export function WalletPolicyForm({
   onSaveKey,
   browserKeyDropped,
   onDropBrowserKey,
+  keysInAdvanced,
   approval,
   jsonEditor,
 }: WalletPolicyFormProps) {
   const update = (patch: Partial<PolicyForm>) => onChange({ ...policyForm, ...patch });
+  const keysHint =
+    'The API keys the policy names are the only ones that work once it is stored. The key this browser uses is named unless you remove it.';
+  const keys = (
+    <AuthorizedKeysSection
+      additionalKeyHashes={policyForm.additional_key_hashes}
+      onChangeHashes={(hashes) => update({ additional_key_hashes: hashes })}
+      apiKeyHash={apiKeyHash}
+      knownKeyHashes={knownKeyHashes}
+      onSaveKey={onSaveKey}
+      browserKeyDropped={browserKeyDropped}
+      onDropBrowserKey={onDropBrowserKey}
+    />
+  );
   const [newAddress, setNewAddress] = useState('');
   const [addressError, setAddressError] = useState<string | null>(null);
 
@@ -444,21 +460,11 @@ export function WalletPolicyForm({
           </div>
         </Section>
 
-        <Section
-          step={5}
-          title="Which keys run the wallet?"
-          hint="The API keys the policy names are the only ones that work once it is stored. The key this browser uses is named unless you remove it."
-        >
-          <AuthorizedKeysSection
-            additionalKeyHashes={policyForm.additional_key_hashes}
-            onChangeHashes={(hashes) => update({ additional_key_hashes: hashes })}
-            apiKeyHash={apiKeyHash}
-            knownKeyHashes={knownKeyHashes}
-            onSaveKey={onSaveKey}
-            browserKeyDropped={browserKeyDropped}
-            onDropBrowserKey={onDropBrowserKey}
-          />
-        </Section>
+        {!keysInAdvanced && (
+          <Section step={5} title="Which keys run the wallet?" hint={keysHint}>
+            {keys}
+          </Section>
+        )}
       </div>
 
       <details className="rounded-lg border border-border">
@@ -466,6 +472,15 @@ export function WalletPolicyForm({
           Advanced{advancedChanged > 0 ? ` · ${advancedChanged} set` : ''}
         </summary>
         <div className="grid items-start gap-x-10 gap-y-8 border-t border-border p-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
+          {keysInAdvanced && (
+            <div>
+              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                API keys
+                <InfoHint text={keysHint} />
+              </h3>
+              {keys}
+            </div>
+          )}
           <div>
             <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
               Kinds of operation

@@ -1,0 +1,50 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { AgentChip } from '@/components/ui/agent-chip';
+import { useNearWallet } from '@/contexts/NearWalletContext';
+import { GAS_KEEP_YOCTO, GAS_LOW_YOCTO, nearBalance } from '@/lib/wallet-contract';
+
+const near = (yocto: bigint) => (Number(yocto / BigInt(1e20)) / 10_000).toString();
+
+/**
+ * An agent with on-chain custody, as one agent: its wallet contract is the
+ * agent and holds its money, most of it inside NEAR Intents, so no single
+ * balance is shown for it. The account that pays the gas of its moves is one
+ * line under it, with its NEAR and the level to keep.
+ */
+export function AgentMoney({ contract, gasAccount }: { contract: string; gasAccount: string }) {
+  const { rpcUrl } = useNearWallet();
+  const [gas, setGas] = useState<bigint | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void nearBalance(rpcUrl, gasAccount).then((g) => {
+      if (!cancelled) setGas(g);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [rpcUrl, gasAccount]);
+
+  const low = gas !== null && gas < GAS_LOW_YOCTO;
+  return (
+    <span className="block space-y-1 text-sm">
+      <span className="block">
+        Agent <AgentChip account={contract} className="font-mono" />{' '}
+        <span className="text-xs text-muted-foreground">holds the agent&apos;s money</span>{' '}
+        <Link href={`/wallet/fund?to=${encodeURIComponent(contract)}`} className="ml-2 text-xs text-accent-text hover:underline">
+          Fund
+        </Link>
+      </span>
+      <span className={`block text-xs ${low ? 'text-warning' : 'text-muted-foreground'}`}>
+        Gas{gas !== null ? ` ${near(gas)} NEAR` : ''} — pays for the agent&apos;s moves on chain; keep {near(GAS_KEEP_YOCTO)} NEAR
+        {low ? ', it is running low' : ''}.{' '}
+        <Link href={`/wallet/fund?to=${encodeURIComponent(gasAccount)}&amount=${near(GAS_KEEP_YOCTO)}&token=near`} className="text-accent-text hover:underline">
+          Top up gas
+        </Link>
+      </span>
+    </span>
+  );
+}

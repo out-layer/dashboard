@@ -6,6 +6,7 @@ import { AgentChip } from '@/components/ui/agent-chip';
 import { useInbox } from '@/contexts/InboxContext';
 import { OwnerSignIn } from '@/components/wallet/OwnerSignIn';
 import { ownerWallets, type OwnerWallets } from '@/lib/owner-wallets';
+import { AgentMoney } from '@/components/wallet/AgentMoney';
 
 /**
  * The wallets the connected account owns (from an agent's link), found by the
@@ -62,16 +63,14 @@ export function OwnerWalletsSection({ coordinatorUrl, account }: { coordinatorUr
           {list.wallets.map((w) => (
             <li key={w.wallet_id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
               <span className="min-w-0 space-y-1">
-                {w.wallet_contract ? (
-                  <span className="block">
-                    Wallet contract <AgentChip account={w.wallet_contract} className="font-mono" />{' '}
-                    <span className="text-xs text-muted-foreground">the agent&apos;s money</span>
-                  </span>
-                ) : null}
-                {w.account && (
-                  <span className="block text-muted-foreground">
-                    {w.wallet_contract ? 'Working account' : 'Agent wallet'} <AgentChip account={w.account} className="font-mono" />
-                  </span>
+                {w.wallet_contract && w.account ? (
+                  <AgentMoney contract={w.wallet_contract} gasAccount={w.account} />
+                ) : (
+                  w.account && (
+                    <span className="block">
+                      Agent <AgentChip account={w.account} className="font-mono" />
+                    </span>
+                  )
                 )}
                 <span className="block text-xs text-muted-foreground">
                   {w.current ? (w.policy ? 'Policy stored' : 'No policy yet: the agent can move everything it holds') : `Generation ${w.generation}: left with its keys`}

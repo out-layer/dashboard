@@ -50,6 +50,7 @@ import { usePolicyForm } from '@/hooks/usePolicyForm';
 import { PageHeader } from '@/components/ui/page-header';
 import { RequireWallet } from '@/components/ui/require-wallet';
 import { OwnerSignIn } from '@/components/wallet/OwnerSignIn';
+import { AgentMoney } from '@/components/wallet/AgentMoney';
 import { ownerWallets } from '@/lib/owner-wallets';
 import { useInbox } from '@/contexts/InboxContext';
 import { AgentChip } from '@/components/ui/agent-chip';
@@ -903,8 +904,8 @@ function AgentPolicy({
             <p className="mt-1 text-sm text-muted-foreground">
               {walletInfo.contract ? (
                 <>
-                  The wallet contract <AgentChip account={walletInfo.contract} className="font-mono" /> and the working account{' '}
-                  <AgentChip account={walletInfo.address} className="font-mono" /> now move only what the policy permits.
+                  The agent <AgentChip account={walletInfo.contract} className="font-mono" /> now moves only what the policy permits.
+                  Its money lives in this wallet contract alone: send funds there, and to its gas account only gas.
                 </>
               ) : (
                 <>
@@ -1282,21 +1283,13 @@ function AgentPolicy({
       <div className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
         <span className="text-muted-foreground">
           {walletInfo.contract ? (
-            <>
-              Wallet contract <AgentChip account={walletInfo.contract} className="font-mono" />{' '}
-              <span className="text-xs">the agent&apos;s money</span>
-            </>
+            <AgentMoney contract={walletInfo.contract} gasAccount={walletInfo.address} />
           ) : (
             <>
               Agent wallet <AgentChip account={walletInfo.address} className="font-mono" />
             </>
           )}
         </span>
-        {walletInfo.contract && (
-          <span className="text-muted-foreground">
-            Working account <AgentChip account={walletInfo.address} className="font-mono" /> <span className="text-xs">pays the gas</span>
-          </span>
-        )}
         <span className="text-muted-foreground">
           Owner <span className="font-mono text-foreground">{owner}</span>
         </span>
@@ -1415,6 +1408,7 @@ function AgentPolicy({
           onSaveKey={apiKey ? setNextBrowserKey : undefined}
           browserKeyDropped={dropBrowserKey}
           onDropBrowserKey={setDropBrowserKey}
+          keysInAdvanced={!!walletInfo.contract}
           approval={approval}
           jsonEditor={
             <PolicyJsonEditor

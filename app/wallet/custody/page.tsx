@@ -657,7 +657,7 @@ function Inner({ token, to, linkError }: { token: string | null; to: string | nu
               ? `Move your agent to ${agentAccount}`
               : 'Give the key to your agent'
             : where === 'deterministic'
-              ? `Send ${near(PAGE_KEY_FUNDING_YOCTO)} NEAR and create the wallet`
+              ? 'Create the wallet'
               : where === 'sub-account'
                 ? `Create ${agentAccount}`
                 : `Install on ${owner}`;

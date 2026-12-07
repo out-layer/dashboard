@@ -67,20 +67,24 @@ test('the wallet is asked in two places, each reached from a click', () => {
   assert.equal(PAGE.match(/[^a-zA-Z_]send\(/g)?.length, sends, 'a send that is not `void send(` from a handler');
 });
 
-test('every button that sends says what it sends and what it costs', () => {
+test('every button that sends says what it does, and a cost is said beside it, not in the label', () => {
   for (const label of [
-    /Pay \$\{formatNear\(config\.registrationFeeYocto\)\} NEAR and register as an owner/,
-    /Start the exit of generation \$\{owner\.generation\} — \$\{formatNear\(config\.exitFeeYocto\)\} NEAR/,
-    /Cancel the pending exit — 1 yoctoNEAR/,
-    /the exit window \$\{drops \? 'at' : 'to'\} \$\{formatWindow\(chosen \?\? 0\)\} — 1 yoctoNEAR/,
-    /Cancel the pending approver change — 1 yoctoNEAR/,
-    /the exit approvers — 1 yoctoNEAR/,
-    /Approve it as \$\{accountId\} — 1 yoctoNEAR/,
-    /Reject it as \$\{accountId\} — 1 yoctoNEAR/,
+    /'Register as an owner'/,
+    /`Start the exit of generation \$\{owner\.generation\}`/,
+    /'Cancel the pending exit'/,
+    /the exit window \$\{drops \? 'at' : 'to'\} \$\{formatWindow\(chosen \?\? 0\)\}`/,
+    /'Cancel the pending approver change'/,
+    /the exit approvers`/,
+    /`Approve it as \$\{accountId\}`/,
+    /`Reject it as \$\{accountId\}`/,
     /Sign to create the agent's wallet/,
   ]) {
     assert.match(PAGE, label);
   }
+  // the fees are said in the text next to their buttons
+  assert.match(PAGE, /Registering sends one transaction with a fee of \{formatNear\(config\.registrationFeeYocto\)\} NEAR/);
+  assert.match(PAGE, /with a fee of \{formatNear\(config\.exitFeeYocto\)\} NEAR/);
+  assert.ok(!/yoctoNEAR'|yoctoNEAR`|NEAR`\}/.test(PAGE), 'an amount in a button label');
 });
 
 test('the key is not claimed on the site', () => {

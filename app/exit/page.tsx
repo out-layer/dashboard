@@ -256,6 +256,10 @@ function RegisterForm({ exit }: { exit: Exit }) {
         </span>
       </label>
       <p className="text-sm text-muted-foreground">
+        Registering sends one transaction with a fee of {formatNear(config.registrationFeeYocto)} NEAR, once for this account; the fee is not
+        returned.
+      </p>
+      <p className="text-sm text-muted-foreground">
         The window is how long an exit waits between its start and the keys leaving: the time you have to cancel an exit started with a stolen key.
         Raising it later is immediate; lowering it takes effect after the window in force.
       </p>
@@ -272,7 +276,7 @@ function RegisterForm({ exit }: { exit: Exit }) {
           )
         }
       >
-        {busy === 'register' ? 'Waiting for the wallet…' : `Pay ${formatNear(config.registrationFeeYocto)} NEAR and register as an owner`}
+        {busy === 'register' ? 'Waiting for the wallet…' : 'Register as an owner'}
       </Button>
       <Outcome exit={exit} of={['register']} />
     </>
@@ -624,7 +628,7 @@ function Status({ exit }: { exit: Exit }) {
             disabled={busy !== null}
             onClick={() => void send('cancel', 'cancel_exit', {}, ONE_YOCTO, (record) => !record?.pending, 'The pending exit is cancelled.')}
           >
-            {busy === 'cancel' ? 'Waiting for the wallet…' : 'Cancel the pending exit — 1 yoctoNEAR'}
+            {busy === 'cancel' ? 'Waiting for the wallet…' : 'Cancel the pending exit'}
           </Button>
         </>
       ) : approverChange ? (
@@ -633,7 +637,7 @@ function Status({ exit }: { exit: Exit }) {
           disabled={busy !== null}
           onClick={() => void send('cancel', 'cancel_exit', {}, ONE_YOCTO, (record) => !record?.pending, 'The pending approver change is cancelled.')}
         >
-          {busy === 'cancel' ? 'Waiting for the wallet…' : 'Cancel the pending approver change — 1 yoctoNEAR'}
+          {busy === 'cancel' ? 'Waiting for the wallet…' : 'Cancel the pending approver change'}
         </Button>
       ) : (
         <>
@@ -663,7 +667,7 @@ function Status({ exit }: { exit: Exit }) {
           >
             {busy === 'initiate'
               ? 'Waiting for the wallet…'
-              : `Start the exit of generation ${owner.generation} — ${formatNear(config.exitFeeYocto)} NEAR`}
+              : `Start the exit of generation ${owner.generation}`}
           </Button>
         </>
       )}
@@ -744,8 +748,8 @@ function Window({ exit }: { exit: Exit }) {
         {busy === 'window'
           ? 'Waiting for the wallet…'
           : valid
-            ? `${drops ? 'Keep' : longer ? 'Raise' : 'Lower'} the exit window ${drops ? 'at' : 'to'} ${formatWindow(chosen ?? 0)} — 1 yoctoNEAR`
-            : 'Change the exit window — 1 yoctoNEAR'}
+            ? `${drops ? 'Keep' : longer ? 'Raise' : 'Lower'} the exit window ${drops ? 'at' : 'to'} ${formatWindow(chosen ?? 0)}`
+            : 'Change the exit window'}
       </Button>
       <Outcome exit={exit} of={['window']} />
     </Section>
@@ -806,7 +810,7 @@ function Approvers({ exit }: { exit: Exit }) {
         </label>
       </div>
       <Button variant="outline" disabled={busy !== null || (first && !typed.trim())} onClick={set}>
-        {busy === 'approvers' ? 'Waiting for the wallet…' : `${first ? 'Set' : 'Propose'} the exit approvers — 1 yoctoNEAR`}
+        {busy === 'approvers' ? 'Waiting for the wallet…' : `${first ? 'Set' : 'Propose'} the exit approvers`}
       </Button>
       {refused && <Failure>{refused}</Failure>}
     </Section>
@@ -888,7 +892,7 @@ function Vote({ exit }: { exit: Exit }) {
                 ).then(look)
               }
             >
-              {voted ? 'You approved it' : busy === 'approve' ? 'Waiting for the wallet…' : `Approve it as ${accountId} — 1 yoctoNEAR`}
+              {voted ? 'You approved it' : busy === 'approve' ? 'Waiting for the wallet…' : `Approve it as ${accountId}`}
             </Button>
             <Button
               variant="outline"
@@ -904,7 +908,7 @@ function Vote({ exit }: { exit: Exit }) {
                 ).then(look)
               }
             >
-              {busy === 'reject' ? 'Waiting for the wallet…' : `Reject it as ${accountId} — 1 yoctoNEAR`}
+              {busy === 'reject' ? 'Waiting for the wallet…' : `Reject it as ${accountId}`}
             </Button>
           </div>
         </>

@@ -69,7 +69,7 @@ test('the wallet is asked in two places, each reached from a click', () => {
 
 test('every button that sends says what it sends and what it costs', () => {
   for (const label of [
-    /Register \$\{accountId\} in \$\{dao\} — \$\{formatNear\(config\.registrationFeeYocto\)\} NEAR/,
+    /Pay \$\{formatNear\(config\.registrationFeeYocto\)\} NEAR and register as an owner/,
     /Start the exit of generation \$\{owner\.generation\} — \$\{formatNear\(config\.exitFeeYocto\)\} NEAR/,
     /Cancel the pending exit — 1 yoctoNEAR/,
     /the exit window \$\{drops \? 'at' : 'to'\} \$\{formatWindow\(chosen \?\? 0\)\} — 1 yoctoNEAR/,
@@ -77,7 +77,7 @@ test('every button that sends says what it sends and what it costs', () => {
     /the exit approvers — 1 yoctoNEAR/,
     /Approve it as \$\{accountId\} — 1 yoctoNEAR/,
     /Reject it as \$\{accountId\} — 1 yoctoNEAR/,
-    /Sign as \$\{accountId\} to create the wallet/,
+    /Sign to create the agent's wallet/,
   ]) {
     assert.match(PAGE, label);
   }

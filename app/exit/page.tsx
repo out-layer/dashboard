@@ -65,6 +65,36 @@ function Section({ title, about, children }: { title: string; about?: ReactNode;
   );
 }
 
+/** The steps of a wallet from a link, as the owner goes through them: done, current, to come. */
+function LinkSteps({ current, fee }: { current: 1 | 2 | 3; fee: string | null }) {
+  const steps: Array<[string, string]> = [
+    ['Register as an owner', fee ? `One transaction, ${fee} NEAR, once for this account` : 'One transaction, once for this account'],
+    ["Create the agent's wallet", 'One signature in your wallet: free, moves nothing'],
+    ['Back to your agent', 'It sees the wallet and goes on by itself'],
+  ];
+  return (
+    <ol className="max-w-3xl grid gap-2 sm:grid-cols-3">
+      {steps.map(([name, what], i) => {
+        const n = i + 1;
+        const state = n < current ? 'done' : n === current ? 'now' : 'later';
+        return (
+          <li
+            key={name}
+            className={`rounded-lg border p-3 text-sm ${
+              state === 'now' ? 'border-accent bg-card' : state === 'done' ? 'border-success/30 bg-success/10' : 'border-border bg-card opacity-60'
+            }`}
+          >
+            <p className="font-semibold text-foreground">
+              {state === 'done' ? '✓' : n}. {name}
+            </p>
+            <p className="text-muted-foreground">{what}</p>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 function Row({ name, children }: { name: string; children: ReactNode }) {
   return (
     <tr className="border-b border-border last:border-0">
@@ -242,7 +272,7 @@ function RegisterForm({ exit }: { exit: Exit }) {
           )
         }
       >
-        {busy === 'register' ? 'Waiting for the wallet…' : `Register ${accountId} in ${dao} — ${formatNear(config.registrationFeeYocto)} NEAR`}
+        {busy === 'register' ? 'Waiting for the wallet…' : `Pay ${formatNear(config.registrationFeeYocto)} NEAR and register as an owner`}
       </Button>
       <Outcome exit={exit} of={['register']} />
     </>
@@ -280,7 +310,8 @@ function NoWalletFromThisLink() {
 
 /** A wallet from an agent's link: read it, register if needed, then one signature creates it. */
 function FromLink({ token, exit }: { token: string; exit: Exit }) {
-  const { accountId, network, owner, readAt } = exit;
+  const { accountId, network, owner, readAt, config } = exit;
+  const fee = config ? formatNear(config.registrationFeeYocto) : null;
   const { signMessage, switchNetwork } = useNearWallet();
   const link = useMemo(() => readExitLink(token), [token]);
   const linkNetwork = link ? networkOfLink(link, (n) => getVaultNetworkConfig(n).keystoreDaoId) : null;
@@ -427,25 +458,44 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
 
   if (created) {
     return (
-      <Section title="The wallet is ready">
-        <Done>
-          <p>The agent&apos;s key works now: tell the agent it can continue.</p>
-          <p className="mt-2 break-all font-mono text-xs">
-            wallet_id {created.wallet_id}
-            <br />
-            NEAR account {created.near_account_id}
-            <br />
-            owner {created.owner}, generation {created.generation}, seed {created.seed}
+      <>
+        <LinkSteps current={3} fee={fee} />
+        <Section title="Done: your agent's wallet is created">
+          <Done>
+            <p>
+              Nothing else to do on this page. Go back to your agent: it sees the wallet by itself and goes on. You own the wallet and can take
+              its keys out of OutLayer at any time.
+            </p>
+          </Done>
+          <p className="text-sm text-foreground">
+            Next: set what the agent may do with it. Until you set a policy, the agent can move everything the wallet holds.
           </p>
-        </Done>
-        <p className="text-sm text-muted-foreground">
-          The wallet has no policy until you set one. Your exit, its window and its approvers are on{' '}
-          <a href="/exit" className="text-accent-text hover:underline">
-            Owner exit
-          </a>
-          .
-        </p>
-      </Section>
+          <div className="flex flex-wrap gap-3">
+            <a href="/wallet/manage" className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90">
+              Set the agent&apos;s policy
+            </a>
+            <a href="/exit" className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted">
+              Your exit settings
+            </a>
+          </div>
+          <details className="text-sm text-muted-foreground [&>summary]:cursor-pointer [&>summary]:select-none">
+            <summary>Details of the wallet</summary>
+            <table className="mt-3 w-full text-sm">
+              <tbody>
+                <Row name="Wallet id">
+                  <span className="font-mono">{created.wallet_id}</span>
+                </Row>
+                <Row name="NEAR account">
+                  <span className="font-mono">{created.near_account_id}</span>
+                </Row>
+                <Row name="Owner">
+                  <span className="font-mono">{created.owner}</span>, generation {created.generation}, seed {created.seed}
+                </Row>
+              </tbody>
+            </table>
+          </details>
+        </Section>
+      </>
     );
   }
   if (expired) {
@@ -464,26 +514,29 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
   }
   if (owner === null) {
     return (
-      <Section
-        title="Step 1 of 2: register as an owner"
-        about={
-          <>
-            Your agent asked for a wallet that you own and can leave OutLayer with. First, one transaction registers{' '}
-            <span className="font-mono">{accountId}</span> as an owner, once for all its wallets. The fee is not returned.
-          </>
-        }
-      >
-        {trust}
-        <RegisterForm exit={exit} />
-        {whatTheLinkAsks}
-      </Section>
+      <>
+        <LinkSteps current={1} fee={fee} />
+        <Section
+          title="Register as an owner"
+          about={
+            <>
+              One transaction registers <span className="font-mono">{accountId}</span> as an owner in OutLayer&apos;s keystore DAO, once for all
+              the wallets you will own. The fee is not returned.
+            </>
+          }
+        >
+          {trust}
+          <RegisterForm exit={exit} />
+          {whatTheLinkAsks}
+        </Section>
+      </>
     );
   }
   if (!prepared.message) {
     // Registered on chain, and OutLayer has not read it yet: its read of the chain is a
     // few blocks behind. Nothing to pay again; ask again.
     return (
-      <Section title="Step 2 of 2: create the wallet">
+      <Section title="Create the agent's wallet">
         <p className="text-sm text-muted-foreground">
           <span className="font-mono">{accountId}</span> is registered, and OutLayer does not see it yet: its read of the chain is a few seconds
           behind. Nothing more is to be paid.
@@ -496,17 +549,20 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
     );
   }
   return (
-    <Section
-      title="Step 2 of 2: create the wallet"
-      about="One signature, not a transaction: it costs nothing and moves nothing. After it the agent's key runs the wallet, within the policy you set."
-    >
-      {trust}
-      <Button disabled={busy} onClick={() => void create()}>
-        {busy ? 'Waiting for the wallet…' : `Sign as ${accountId} to create the wallet`}
-      </Button>
-      {whatTheLinkAsks}
-      {error && <Failure>{error}</Failure>}
-    </Section>
+    <>
+      <LinkSteps current={2} fee={fee} />
+      <Section
+        title="Create the agent's wallet"
+        about="Your wallet asks for one signature, not a transaction: it costs nothing and moves nothing. After it the agent's key runs the new wallet, within the policy you set."
+      >
+        {trust}
+        <Button disabled={busy} onClick={() => void create()}>
+          {busy ? 'Waiting for your wallet…' : "Sign to create the agent's wallet"}
+        </Button>
+        {whatTheLinkAsks}
+        {error && <Failure>{error}</Failure>}
+      </Section>
+    </>
   );
 }
 
@@ -884,13 +940,27 @@ function ExitPage() {
   );
 }
 
+function Header() {
+  const fromLink = useSearchParams().get('link') !== null;
+  return fromLink ? (
+    <PageHeader
+      title="Create a wallet for your agent"
+      description="Your agent asked for an OutLayer wallet that you own: the agent works with it, and you can take its keys out of OutLayer yourself at any time. Two steps here, then the agent goes on by itself."
+    />
+  ) : (
+    <PageHeader
+      title="Owner exit"
+      description="Wallets owned by your NEAR account that you can take out of OutLayer with their keys, through the keystore DAO contract on NEAR."
+    />
+  );
+}
+
 export default function Page() {
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Owner exit"
-        description="Wallets owned by your NEAR account that you can take out of OutLayer with their keys, through the keystore DAO contract on NEAR."
-      />
+      <Suspense fallback={null}>
+        <Header />
+      </Suspense>
       <RequireWallet subject="your exit">
         <Suspense fallback={null}>
           <ExitPage />

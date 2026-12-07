@@ -23,6 +23,7 @@ import {
   parseApproverLine,
   timeRestrictionProblems,
   tokenLimitsProblems,
+  recipientsProblems,
   protectedAgentPolicy,
   summarizePolicy,
   withAddresses,
@@ -431,12 +432,12 @@ function AgentPolicy({
 
   /** The form a wallet with no policy opens with. */
   const startingForm = useCallback(
-    (kind: 'protected' | 'custom', address: string, catalog: PolicyToken[] | null): PolicyForm => {
+    (kind: 'protected' | 'custom', address: string, catalog: PolicyToken[] | null, contract?: string | null): PolicyForm => {
       if (kind === 'custom') return DEFAULT_POLICY;
       // The catalog is 1Click's, which lists mainnet assets: on testnet its USDC
       // is no token of this network, and the protected start opens NEAR alone.
       const usdc = network === 'mainnet' ? (catalog ?? []).find((t) => t.symbol === 'USDC' && t.chain.split(', ').includes('near')) : undefined;
-      return protectedAgentPolicy({ ownerAccount: owner, walletAccount: address, tokens: usdc ? [usdc.key] : [] });
+      return protectedAgentPolicy({ ownerAccount: owner, walletAccount: address, tokens: usdc ? [usdc.key] : [], walletContract: contract });
     },
     [owner, network],
   );
@@ -541,7 +542,7 @@ function AgentPolicy({
           setExistingPolicy(null);
         } else if (onChain.status === 'none') {
           setExistingPolicy(false);
-          setPolicyForm(applyRequested(startingForm('protected', info.address, catalog)));
+          setPolicyForm(applyRequested(startingForm('protected', info.address, catalog, info.contract)));
         } else {
           setExistingPolicy(true);
           // The policy shown is the one the chain holds: its ciphertext from
@@ -622,8 +623,8 @@ function AgentPolicy({
     [tokens],
   );
   const summary = useMemo(
-    () => summarizePolicy(policyForm, { approval: requireApproval, tokenLabel, auto: autoSeveral ? null : auto, autoKept: Boolean(autoSeveral) }),
-    [policyForm, requireApproval, tokenLabel, auto, autoSeveral],
+    () => summarizePolicy(policyForm, { approval: requireApproval, tokenLabel, auto: autoSeveral ? null : auto, autoKept: Boolean(autoSeveral), walletContract: walletInfo?.contract }),
+    [policyForm, requireApproval, tokenLabel, auto, autoSeveral, walletInfo?.contract],
   );
 
   /** Why the form cannot be stored as it stands, or `null`. */
@@ -646,6 +647,8 @@ function AgentPolicy({
       }
       const limitProblems = tokenLimitsProblems(policyForm.token_limits);
       if (limitProblems.length > 0) return limitProblems.join(' ');
+      const recipientProblems = recipientsProblems(policyForm, requireApproval);
+      if (recipientProblems.length > 0) return recipientProblems.join(' ');
       const timeProblems = timeRestrictionProblems(policyForm);
       if (timeProblems.length > 0) return timeProblems.join(' ');
       if (policyForm.address_mode === 'whitelist' && addressList(policyForm).length === 0) {
@@ -821,7 +824,7 @@ function AgentPolicy({
     if (!walletInfo || kind === start) return;
     setStart(kind);
     setJsonEdited(false);
-    setPolicyForm(applyRequested(startingForm(kind, walletInfo.address, tokens)));
+    setPolicyForm(applyRequested(startingForm(kind, walletInfo.address, tokens, walletInfo.contract)));
   };
 
   if (loading) {
@@ -1409,6 +1412,8 @@ function AgentPolicy({
           browserKeyDropped={dropBrowserKey}
           onDropBrowserKey={setDropBrowserKey}
           keysInAdvanced={!!walletInfo.contract}
+          walletContract={walletInfo.contract}
+          canAsk={requireApproval}
           approval={approval}
           jsonEditor={
             <PolicyJsonEditor

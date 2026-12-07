@@ -88,6 +88,22 @@ export interface PolicyForm {
   /** refund_addresses: where a failed cross-chain deposit on each chain is
    *  refunded. One row per chain; `chain` is a canonical deposit chain name. */
   refund_addresses: RefundAddressRow[];
+  /** Addresses held to terms of their own (`rules.recipients`). */
+  recipients: RecipientRow[];
+}
+
+/**
+ * An address with terms of its own. `exempt`: a transfer or a withdrawal to
+ * it is outside the general limits, the hourly count and the approvals. Its
+ * own caps (`limits`, minimal units, native NEAR in yoctoNEAR) hold for
+ * everything sent to it; past one it is refused or, with `over: 'ask'`, waits
+ * for the approvers.
+ */
+export interface RecipientRow {
+  address: string;
+  exempt: boolean;
+  limits: TokenLimitRow[];
+  over: 'refuse' | 'ask';
 }
 
 /**
@@ -155,6 +171,7 @@ export const DEFAULT_POLICY: PolicyForm = {
   // SECURITY: never default this on — see `intents_call_enabled`.
   intents_call_enabled: false,
   refund_addresses: [],
+  recipients: [],
 };
 
 // ============================================================================
@@ -511,7 +528,7 @@ function withUnknownKeys(built: Record<string, unknown>, stored: unknown, known:
   return out;
 }
 
-const FORM_RULE_KEYS = ['limits', 'addresses', 'transaction_types', 'allowed_tokens', 'time_restrictions', 'rate_limit'] as const;
+const FORM_RULE_KEYS = ['limits', 'addresses', 'transaction_types', 'allowed_tokens', 'time_restrictions', 'rate_limit', 'recipients'] as const;
 const FORM_CAPABILITIES = [
   'raw_sign', 'confidential', 'payment_check', 'swap', 'cross_chain_withdraw', 'limit_order',
   'sign_message', 'evm_sign', 'solana_sign', 'intents_call',
@@ -570,6 +587,69 @@ function carryStored(built: Record<string, unknown>, stored: unknown): Record<st
     if (Object.keys(caps).length > 0) out.capabilities = caps;
   }
   return out;
+}
+
+/** Token limit rows as a `limits` object (window → token → minimal units), or `null` when they set nothing. */
+function limitsOfRows(rows: TokenLimitRow[]): Record<string, Record<string, string>> | null {
+  const out: Record<string, Record<string, string>> = {};
+  for (const w of LIMIT_WINDOWS) {
+    const byToken: Record<string, string> = {};
+    for (const row of rows) {
+      const token = row.token.trim();
+      if (token && row[w]) byToken[token] = row[w];
+    }
+    if (Object.keys(byToken).length > 0) out[w] = byToken;
+  }
+  return Object.keys(out).length > 0 ? out : null;
+}
+
+/** A `limits` object read back into rows, one per token any window names. */
+function rowsOfLimits(limits: Record<string, Record<string, unknown>> | undefined): TokenLimitRow[] {
+  const tokens: string[] = [];
+  for (const w of LIMIT_WINDOWS) {
+    for (const token of Object.keys(limits?.[w] || {})) if (!tokens.includes(token)) tokens.push(token);
+  }
+  return tokens.map((token) => ({
+    token,
+    per_transaction: String(limits?.per_transaction?.[token] ?? ''),
+    hourly: String(limits?.hourly?.[token] ?? ''),
+    daily: String(limits?.daily?.[token] ?? ''),
+    monthly: String(limits?.monthly?.[token] ?? ''),
+  }));
+}
+
+/**
+ * Every reason the keystore would refuse the form's recipient rows, in the
+ * words of the form: an empty address, one named twice, a row that sets
+ * nothing, an address the whitelist does not list, `ask` with nobody to ask.
+ */
+export function recipientsProblems(form: Pick<PolicyForm, 'recipients' | 'address_mode' | 'addresses'>, hasApprovers: boolean): string[] {
+  const problems: string[] = [];
+  const seen: string[] = [];
+  const list = addressList(form);
+  for (const row of form.recipients) {
+    const who = row.address.trim();
+    if (!who) {
+      problems.push('An address with terms of its own has no address.');
+      continue;
+    }
+    if (seen.some((a) => sameAddress(a, who))) problems.push(`${who} has terms twice: one row per address.`);
+    seen.push(who);
+    const caps = limitsOfRows(row.limits) !== null;
+    if (!row.exempt && !caps) problems.push(`${who}: set "not counted in the limits" or a limit of its own, or remove the row.`);
+    if (form.address_mode === 'whitelist' && !list.some((a) => sameAddress(a, who))) {
+      problems.push(`${who} has terms of its own but is not on the address list: add it to the list.`);
+    }
+    if (form.address_mode === 'blacklist' && list.some((a) => sameAddress(a, who))) {
+      problems.push(`${who} has terms of its own but is on the block list.`);
+    }
+    if (caps && row.over === 'ask' && !hasApprovers) {
+      problems.push(`${who}: "ask me" past its limit needs approvers in "When must it ask you first?".`);
+    }
+    // Native NEAR has a row here, in yoctoNEAR: the general form keeps it in fields of its own.
+    problems.push(...tokenLimitsProblems(row.limits.filter((r) => r.token.trim() !== NATIVE_TOKEN_KEY)).map((p) => `${who}: ${p}`));
+  }
+  return problems;
 }
 
 /**
@@ -643,6 +723,22 @@ export function buildPolicyRules(
   if (form.max_per_hour) {
     rules.rate_limit = { max_per_hour: parseInt(form.max_per_hour, 10) };
   }
+
+  // A row is written as it stands, one that sets nothing included: the submit
+  // check names it (`recipientsProblems`) rather than the save dropping it.
+  const recipients = form.recipients
+    .filter((r) => r.address.trim() || r.exempt || r.limits.length > 0)
+    .map((r) => {
+      const entry: Record<string, unknown> = { address: r.address.trim() };
+      if (r.exempt) entry.exempt = true;
+      const own = limitsOfRows(r.limits);
+      if (own) {
+        entry.limits = own;
+        if (r.over === 'ask') entry.over = 'ask';
+      }
+      return entry;
+    });
+  if (recipients.length > 0) rules.recipients = recipients;
 
   // Capabilities — each non-Built primitive is default-DENY; emit a capability only when
   // the owner opts in (absence = denied by the keystore). sign_message defaults on but its
@@ -972,6 +1068,12 @@ export function parsePolicyResponse(
     solana_sign_raw_tx: caps.solana_sign?.raw_tx === true,
     intents_call_enabled: caps.intents_call?.allowed === true,
     refund_addresses: Object.entries(data.refund_addresses || {}).map(([chain, address]) => ({ chain, address })),
+    recipients: (Array.isArray(rules.recipients) ? rules.recipients : []).map((r: any) => ({
+      address: String(r?.address ?? ''),
+      exempt: r?.exempt === true,
+      limits: rowsOfLimits(r?.limits),
+      over: r?.over === 'ask' ? 'ask' : 'refuse',
+    })),
   };
 
   let approval: ParsedPolicy['approval'] = null;
@@ -1033,17 +1135,46 @@ export function protectedAgentPolicy(params: {
   walletAccount: string;
   /** Tokens to open a limit row for (the amounts are the owner's to type). */
   tokens?: string[];
+  /** The wallet contract of an agent with on-chain custody: listed, and what
+   *  returns to it is outside the limits. */
+  walletContract?: string | null;
 }): PolicyForm {
-  const { ownerAccount, walletAccount, tokens = [] } = params;
+  const { ownerAccount, walletAccount, tokens = [], walletContract } = params;
   return {
     ...DEFAULT_POLICY,
     address_mode: 'whitelist',
-    addresses: [ownerAccount, walletAccount].filter(Boolean).join(', '),
+    addresses: [ownerAccount, walletContract, walletAccount].filter(Boolean).join(', '),
     transaction_types: 'transfer,intents_withdraw,intents_transfer',
     cross_chain_withdraw_enabled: true,
     only_limited_tokens: true,
     token_limits: tokens.map((token) => ({ token, per_transaction: '', hourly: '', daily: '', monthly: '' })),
+    recipients: walletContract ? [{ address: walletContract, exempt: true, limits: [], over: 'refuse' }] : [],
   };
+}
+
+/** The row of `address` among the form's recipients, if any. */
+export function recipientRow(form: Pick<PolicyForm, 'recipients'>, address: string): RecipientRow | undefined {
+  return form.recipients.find((r) => sameAddress(r.address, address));
+}
+
+/**
+ * The form with the working account's terms set from the hot-wallet block:
+ * with a daily amount in any token, the working account is outside the
+ * general limits and held to those amounts per day, past them `over`; with
+ * none, it has no row and counts in the general limits like any address.
+ */
+export function withHotWalletCap(
+  form: PolicyForm,
+  workingAccount: string,
+  daily: Record<string, string>,
+  over: 'refuse' | 'ask',
+): PolicyForm {
+  const rest = form.recipients.filter((r) => !sameAddress(r.address, workingAccount));
+  const limits: TokenLimitRow[] = Object.entries(daily)
+    .filter(([, units]) => units)
+    .map(([token, units]) => ({ token, per_transaction: '', hourly: '', daily: units, monthly: '' }));
+  if (limits.length === 0) return { ...form, recipients: rest };
+  return { ...form, recipients: [...rest, { address: workingAccount, exempt: true, limits, over }] };
 }
 
 /**
@@ -1105,6 +1236,8 @@ export function summarizePolicy(
     auto?: AutoApproval | null;
     /** The stored policy sets amounts for several periods, kept as stored: the form cannot put them in words. */
     autoKept?: boolean;
+    /** The agent's wallet contract: outside the limits, it is no caution — what goes there is under two signatures. */
+    walletContract?: string | null;
   },
 ): PolicySummary {
   const can: string[] = [];
@@ -1215,6 +1348,36 @@ export function summarizePolicy(
       can.push('Ask you to approve a transfer or a withdrawal to an address that is not on the list.');
       cannot.push('Call a contract, delete the account or place an order toward an address that is not on the list: refused, not asked.');
       cautions.push('A new address asks instead of being refused: read the address before you approve.');
+    }
+  }
+
+  for (const row of form.recipients) {
+    const who = row.address.trim();
+    if (!who) continue;
+    const own = row.limits
+      .map((r) => {
+        const token = r.token.trim();
+        const label = token === NATIVE_TOKEN_KEY ? { symbol: 'NEAR', decimals: 24 } : options.tokenLabel?.(token) ?? null;
+        const words = limitWords({
+          per_transaction: r.per_transaction && label ? amount(r.per_transaction, label.decimals) : r.per_transaction,
+          hourly: r.hourly && label ? amount(r.hourly, label.decimals) : r.hourly,
+          daily: r.daily && label ? amount(r.daily, label.decimals) : r.daily,
+          monthly: r.monthly && label ? amount(r.monthly, label.decimals) : r.monthly,
+        });
+        return words ? `${label ? label.symbol : token === '*' ? 'any token' : token} up to ${words}${label || token === '*' ? '' : ' (minimal units)'}` : '';
+      })
+      .filter(Boolean)
+      .join('; ');
+    const past = row.over === 'ask' ? 'past that it asks you' : 'past that it is refused';
+    if (row.exempt && !own) {
+      can.push(`Send to ${who} with no limit: not counted in the limits above.`);
+      if (!options.walletContract || !sameAddress(who, options.walletContract)) {
+        cautions.push(`${who} is outside every limit: whatever is sent there is that address's to move.`);
+      }
+    } else if (row.exempt) {
+      can.push(`Send to ${who}: ${own}, outside the limits above; ${past}.`);
+    } else if (own) {
+      can.push(`Send to ${who} within the limits above and no more than ${own}; ${past}.`);
     }
   }
 

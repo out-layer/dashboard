@@ -1021,19 +1021,25 @@ export function ContractAgentPolicies({
               </p>
             ))}
             {missing.length > 0 ? (
+              <>
+              <p className="mb-2 text-xs text-muted-foreground">
+                The enclave encrypts and signs {storedWords(missing)}. Nothing opens your wallet yet.
+              </p>
               <button
                 type="button"
                 onClick={() => void runPrepare(missing)}
                 disabled={preparing || !!policyProblem || submitting}
                 className="w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
-                {preparing ? 'Preparing…' : `Prepare ${storedWords(missing)}`}
+                {preparing ? 'Preparing…' : 'Prepare'}
               </button>
+              </>
             ) : writes.length > 0 ? (
               <>
                 <p className="mb-2 text-xs text-muted-foreground">
-                  Your wallet signs one transaction that stores {storedWords(sendingPolicies)}, with {depositNear(deposit)} NEAR
-                  for their storage, which comes back to you when a policy is deleted.
+                  Your wallet signs one transaction that stores {storedWords(sendingPolicies)}
+                  {sendingPolicies.some((p) => (pending[p] ?? prepared[p])?.unfreeze) ? ' and lifts the freeze' : ''}, with{' '}
+                  {depositNear(deposit)} NEAR for their storage, which comes back to you when a policy is deleted.
                 </p>
                 <button
                   type="button"
@@ -1041,9 +1047,7 @@ export function ContractAgentPolicies({
                   disabled={submitting}
                   className="w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
                 >
-                  {submitting
-                    ? 'Waiting for your wallet…'
-                    : `Sign and store ${storedWords(sendingPolicies)}${sendingPolicies.some((p) => (pending[p] ?? prepared[p])?.unfreeze) ? ', lifting the freeze' : ''}`}
+                  {submitting ? 'Waiting for your wallet…' : 'Sign and store'}
                 </button>
               </>
             ) : waitingVotes.length === 0 ? (

@@ -860,7 +860,8 @@ function AgentPolicy({
           note={
             approvedPrepared && (
               <p className="mt-3 text-xs text-muted-foreground">
-                Your wallet signs one transaction that stores the approved policy on chain. It holds{' '}
+                Your wallet signs one transaction that stores the approved policy on chain
+                {pendingWrite.unfreeze ? ' and lifts the freeze' : ''}. It holds{' '}
                 {depositNear(approvedPrepared.depositYocto)} NEAR as the policy&apos;s storage, which comes back to you when the policy is deleted.
               </p>
             )
@@ -873,7 +874,7 @@ function AgentPolicy({
                 disabled={submitting}
                 className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
-                {submitting ? 'Waiting for your wallet…' : `Sign and store the approved policy${pendingWrite.unfreeze ? ', lifting the freeze' : ''}`}
+                {submitting ? 'Waiting for your wallet…' : 'Sign and store'}
               </button>
             ) : (
               <CheckVotesButton checking={pickingUp} disabled={pickingUp} onClick={handleCheckVotes} />
@@ -1107,17 +1108,22 @@ function AgentPolicy({
                 disabled={submitting}
                 className="w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
               >
-                {submitting ? 'Waiting for your wallet…' : "Sign and store the policy"}
+                {submitting ? 'Waiting for your wallet…' : 'Sign and store'}
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={() => runPrepare(policyJsonText)}
-                disabled={preparing || !!policyProblem || !!pendingWrite}
-                className="w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
-              >
-                {preparing ? 'Preparing…' : existingPolicy ? 'Prepare the policy change' : 'Prepare the policy'}
-              </button>
+              <>
+                <p className="mb-2 text-xs text-muted-foreground">
+                  The enclave encrypts and signs the policy{existingPolicy ? ' change' : ''}. Nothing opens your wallet yet.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => runPrepare(policyJsonText)}
+                  disabled={preparing || !!policyProblem || !!pendingWrite}
+                  className="w-full rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover disabled:opacity-50"
+                >
+                  {preparing ? 'Preparing…' : 'Prepare'}
+                </button>
+              </>
             )}
             <p className="mt-2 text-xs text-muted-foreground">
               One transaction from <span className="font-mono">{owner}</span> stores this policy for the wallet

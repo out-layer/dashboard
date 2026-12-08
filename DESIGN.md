@@ -116,15 +116,18 @@ or yellow.
 - No other variant: there is no green button.
 - Forbidden: blue buttons, gray buttons, gradients, raw `text-white`/hex on
   accent instead of the `text-on-accent` token.
-- A button that opens the owner's wallet says so and names the transaction:
-  "Sign and <verb> <object>" ("Sign and store the policy", "Sign and freeze
-  both policies"). While the wallet is open its text is "Waiting for your
-  wallet…". The wallet opens only from that click — never from an effect, a
-  promise chain, a redirect or a timer.
+- A button label is the action, short: "Sign and <verb>" for a button that
+  opens the owner's wallet ("Sign and store", "Sign and freeze"), a plain verb
+  otherwise ("Prepare"). What the action acts on, the deposit and any side
+  effect (lifting a freeze) go in a line above the button, never into the
+  label. While the wallet is open the label is "Waiting for your wallet…". The
+  wallet opens only from that click — never from an effect, a promise chain,
+  a redirect or a timer.
 - Where a store needs work before the wallet (encrypting, the enclave's
-  signature, the deposit), it is two steps: "Prepare …", which opens no
-  wallet, then "Sign and store …". A refused wallet returns to the second
-  step with what was prepared.
+  signature, the deposit), it is two steps: "Prepare", which opens no wallet
+  (its line: what the enclave encrypts and signs, "Nothing opens your wallet
+  yet"), then "Sign and store". A refused wallet returns to the second step
+  with what was prepared.
 - Cursor: globals.css gives every enabled button/`[role=button]`/select/summary
   `cursor: pointer` — never sprinkle `cursor-pointer` per element, and disabled
   controls keep the arrow.

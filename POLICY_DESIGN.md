@@ -459,13 +459,13 @@ wallet; for a wallet with no policy it runs by itself once the form is valid
 and stops changing. Replacing a locked policy files a request with its
 approvers instead: the page then shows the filed change — the text it stores,
 "Check the votes", "Abandon this change" — until it is stored or abandoned,
-and once the approvers have voted its button is "Sign and store the approved
-policy". Otherwise, once prepared, the rail holds, in order:
+and once the approvers have voted its button is "Sign and store", under a line
+saying it stores the approved policy (and lifts the freeze, when it does). Otherwise, once prepared, the rail holds, in order:
 
 1. the deposit line — one transaction stores the policy and holds X NEAR as its
    storage, returned when the policy is deleted;
-2. the button, "Sign and store the policy"; "Waiting for your wallet…" while
-   the wallet is open;
+2. the button, "Sign and store"; "Waiting for your wallet…" while the wallet
+   is open;
 3. under it, "Nothing opens your wallet before you press the button";
 4. on a first store, the binding warning: the first policy binds the wallet
    shown to the owner's account — check it is the agent's before signing;
@@ -530,9 +530,9 @@ unrestricted" (`warning`).
 
 **One transaction.** "Prepare …" prepares every policy that changed, the
 contract's first, and opens no wallet (by itself while neither changed policy
-is on chain yet). The button then names what it stores: "Sign and store the
-wallet contract's policy and the working account's", or the one policy that
-changed. The transaction carries one `store_wallet_policy` action per changed
+is on chain yet). The line above the button names what it stores — the wallet
+contract's policy and the working account's, or the one policy that changed —
+and the button reads "Sign and store". The transaction carries one `store_wallet_policy` action per changed
 policy; the actions run in one receipt, so both are stored or neither, and the
 line under the button and the `TransactionFold` say so. Above the button the
 deposit line sums both storage deposits; under it "Nothing opens your wallet

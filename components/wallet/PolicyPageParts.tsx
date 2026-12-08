@@ -4,6 +4,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { PageHeader } from '@/components/ui/page-header';
 import { prettyPolicy, type PolicyForm, type PolicySummary } from '@/lib/wallet-policy';
+import { WarningSign, Working } from './OwnerPageParts';
 
 /**
  * The pieces the policy pages share: the single policy of a wallet
@@ -15,10 +16,7 @@ export function PolicyLoading({ header, text }: { header: { title: string; descr
   return (
     <div className="w-full">
       <PageHeader {...header} />
-      <div className="flex items-center gap-3 text-sm text-muted-foreground">
-        <span className="h-5 w-5 animate-spin rounded-full border-b-2 border-accent" />
-        {text}
-      </div>
+      <Working>{text}</Working>
     </div>
   );
 }
@@ -151,10 +149,6 @@ export function StartPicker({
   );
 }
 
-const warningSign = (
-  <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden className="h-3 w-3"><path d="M8 1.5 15 14H1zM7.25 6v4h1.5V6zm0 5v1.5h1.5V11z" /></svg>
-);
-
 /**
  * A policy in words: what it lets the agent do, what not, and what deserves a
  * second look. `headed` gives each list its heading; without, the lines
@@ -194,7 +188,7 @@ export function PolicySummaryList({ summary, headed = false }: { summary: Policy
       {summary.cautions.length > 0 && (
         <>
           <p className="mt-3 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-warning">
-            {warningSign}
+            <WarningSign />
             Worth a second look
           </p>
           <ul className="mt-1 space-y-1 text-xs text-foreground">

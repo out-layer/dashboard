@@ -1,12 +1,15 @@
 # Policy pages — design
 
-How a connector's policy is shown and edited, for every connector: the five we
-have (Gmail, GitHub, Mercury, Hyperliquid, Polymarket) and the ones to come.
+How a policy is shown and edited: a connector's, for every connector — the five
+we have (Gmail, GitHub, Mercury, Hyperliquid, Polymarket) and the ones to come —
+and an agent wallet's, on the wallet policy pages (§10, §11).
 `DESIGN.md` governs the shell, tokens, buttons and widths; this file adds what
 a policy page is made of. Where the two disagree, `DESIGN.md` wins on tokens
-and `POLICY_DESIGN.md` on the page's anatomy. The editor that implements it is
+and `POLICY_DESIGN.md` on the page's anatomy. The connector editor is
 `components/policy/PolicyEditor.tsx`; a connector supplies only a schema in
-`lib/policies/<connector>.ts`.
+`lib/policies/<connector>.ts`. The wallet policy pages are `app/wallet/page.tsx`
+(one policy) and `components/wallet/ContractAgentPolicies.tsx` (an agent with a
+wallet contract: two policies).
 
 ## 1. What a policy is
 
@@ -177,7 +180,7 @@ Code…), two outcome columns. Behaviour:
   row, which drops its approval too.
 - **A group none of whose rows can wait** (reads: nothing to show the owner,
   nothing they change) has no manual column at all. A mixed group shows a dash
-  where a row cannot wait, `title="Cannot wait for you: it changes nothing"`.
+  where a row cannot wait, `title="Cannot wait for you on its own"`.
 - **A connector with no allowed-actions field** (Gmail) has no refused state,
   so its rows are a pair of radios — auto-approve or manual approval — and the
   group name is a plain heading, not a switch.
@@ -356,8 +359,10 @@ then one `ruleSpec` here):
 and which capabilities it has. It is not a connector page and does not use the
 decision table: a wallet policy has no list of operations to sort into columns,
 it has a default that refuses and a few switches that open. Sections 2–9 do not
-apply to it; this section does. Its form is
-`components/wallet/WalletPolicyForm.tsx`, its values `lib/wallet-policy.ts`.
+apply to it; this section does, and §11 adds what changes for an agent with a
+wallet contract. The page is titled "Agent policy". Its form is
+`components/wallet/WalletPolicyForm.tsx`, its values `lib/wallet-policy.ts`, the
+parts it shares with §11 `components/wallet/PolicyPageParts.tsx`.
 
 **The start.** A wallet with no policy opens on the protected form
 (`protectedAgentPolicy`): an address list holding the owner's account and the
@@ -367,18 +372,25 @@ calls it "Basic protection" and offers "Custom", an empty form, beside it under
 "Start from": both are starting values of the same form, not two modes. A wallet that has a policy opens on
 that policy and is never offered a start.
 
-**The page says whether the wallet is protected.** A badge in the header:
-"No policy: this key is unrestricted" until the chain holds one, "Protected:
-policy on chain" after. The API key is handed over on the screen that follows
-the stored policy, not before.
+**The page says whether the wallet is protected.** A policy on chain stored by
+another account stops the page: no form, the reason in an error banner and the
+badge "Policy stored by another account" (`destructive`). Otherwise a badge in
+the header: "No policy: this key is unrestricted" (`warning`, with its sign)
+until the chain holds one, "Protected: policy on chain" (`success`) after, and
+"Frozen by its policy" (`info`) while the stored policy freezes the wallet. The
+API key is handed over on the screen that follows the stored policy, not
+before.
 
 **Five questions, in this order.** Where may money go? · When must it ask you
 first? · How much? · What else may it do? · Which keys run the wallet? Each is a
-section; on a wide screen they sit side by side
-(`[grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))]`).
+numbered section, titled as §3 titles one; on a wide screen they sit side by
+side (`[grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))]`).
+A field label is `text-xs font-medium text-muted-foreground`, lighter than the
+value typed into it, as in §3.
 
 **The second factor holds two rules of its own**, shown only while it is on,
-because neither means anything without approvers:
+because neither means anything without approvers, and only on a network whose
+policy engine reads them (`live`: testnet):
 
 * "Without asking me, up to" — one amount per token (NEAR, and every token
   that has a limit row) and one period for all of them: per hour, per day, per
@@ -405,7 +417,8 @@ the page shows the approval alone.
 **The rail.** Beside the form from its first line — the wallet's status strip
 and the start cards included (`xl:grid-cols-[minmax(0,1fr)_22rem]`; sticky
 under the shell's header, `xl:top-[4.5rem]`, scrolling inside itself when it is
-taller than the screen; under the form below `xl`): what the key can do, what it cannot, what is worth
+taller than the screen; under the form below `xl`), titled "With this policy,
+the key": what the key can do, what it cannot, what is worth
 a second look, any reason the form cannot be stored, and the primary button.
 The lists come from `summarizePolicy` over the form; while the JSON is edited
 by hand the rail says it no longer describes it.
@@ -428,21 +441,117 @@ the engine.
   wallet unusable: an empty address list, no kind of operation, an unreadable
   limit.
 
-**Advanced folds.** Kinds of operation, the hourly and monthly windows, hours
-and days, the rate limit, the webhook, raw signing, direct Intents calls,
-sign-in recipients and refund addresses sit in one `details`, whose summary
-counts what is set inside. Nothing a protected wallet needs is in it. The JSON
-that will be stored is a second `details`, "Policy as JSON", under it.
+**Advanced folds.** Addresses outside the limits ("Not counted in the limits":
+`exempt_addresses`, on NEAR only, each also on the address list), kinds of
+operation, the hourly and monthly windows, the operations per hour, hours and
+days, the webhook, raw signing, direct Intents calls, sign-in recipients and
+refund addresses sit in one `details`; on the two-policy page (§11) the API
+keys are in it too. Its summary is "Advanced", and "Advanced · N set" once N of
+its fields are set — the wallet contract outside the limits, which the
+protected start of an agent with one writes, is not counted. Nothing a
+protected wallet needs is in it. The JSON that will be stored is a second
+`details`, "Policy as JSON", under it.
 
-**One button, and it names the transaction.** "Sign: store the policy (X NEAR
-deposit)" calls the wallet and nothing else. Everything before it — encrypting,
-the enclave's signature, the deposit — is done without a wallet: in the
-background while a wallet has no policy, on "Prepare the policy change" when it
-has one (replacing a locked policy files a request with its approvers). What
-the transaction stores, who becomes the owner, who can read it and how to undo
-it are one line under the button and a `details` beside it.
+**Two steps, and the second names the transaction.** "Prepare the policy" (no
+policy on chain) or "Prepare the policy change" (replacing one) encrypts the
+policy, gets the enclave's signature and prices the deposit, and opens no
+wallet; for a wallet with no policy it runs by itself once the form is valid
+and stops changing. Replacing a locked policy files a request with its
+approvers instead: the page then shows the filed change — the text it stores,
+"Check the votes", "Abandon this change" — until it is stored or abandoned,
+and once the approvers have voted its button is "Sign and store the approved
+policy". Otherwise, once prepared, the rail holds, in order:
+
+1. the deposit line — one transaction stores the policy and holds X NEAR as its
+   storage, returned when the policy is deleted;
+2. the button, "Sign and store the policy"; "Waiting for your wallet…" while
+   the wallet is open;
+3. under it, "Nothing opens your wallet before you press the button";
+4. on a first store, the binding warning: the first policy binds the wallet
+   shown to the owner's account — check it is the agent's before signing;
+5. `TransactionFold`, "What this transaction does": what is stored and under
+   which key, who becomes its owner (and that changes wait for the approvers'
+   quorum under a lock), who can read it, that the deposit comes back, and how
+   to undo it.
 
 **A link can ask for an address.** `?wallet=<account>&add_address=<address>`
 puts the address on the list of the loaded policy and says so in a banner,
 showing the address and nothing the link's author wrote. The link carries no
 key.
+
+## 11. An agent with a wallet contract: two policies
+
+An agent whose money sits in a wallet contract has two policies, each stored
+under its own key: the **wallet contract's** — what OutLayer co-signs from the
+contract, which moves only with the agent's signature and OutLayer's — and the
+**working account's** — what OutLayer signs for alone from the agent's own NEAR
+account, kept small: gas and what a piece of work needs. One page, titled
+"Agent policies", edits both: `components/wallet/ContractAgentPolicies.tsx`.
+Everything in §10 holds for each form; this section says what the pair adds.
+
+**Order.** The wallet contract's policy first: it holds the agent's money.
+
+1. The status strip: the agent's money (`AgentMoney`: the contract and the gas
+   account), owner, network, where the keys come from.
+2. "Start from", while either policy is not on chain ("Both policies start
+   from", or "<the one missing> starts from"). The protected start of the
+   wallet contract pays only the owner and the working account, on NEAR, with
+   no capability and nothing outside the limits; the working account's pays
+   the owner, the wallet contract and the wallet's own account, with the
+   wallet contract outside the limits.
+3. "What OutLayer co-signs from the wallet contract" (`text-base`), its form.
+4. "Working account": a bordered `details` holding the second form, closed
+   unless that policy is not on chain yet or a link's `add_address` landed in
+   it.
+5. "Approvals and lock", once, in a bordered card: the approvers, threshold,
+   lock and the policies' own freeze ("Freeze the agent in both policies") are
+   one setting written into both, so neither policy is changed without the
+   other's approvers. Each form's section ② carries only a pointer to it: "Set
+   once for both policies, under Approvals and lock below." Under a live
+   address list, "Ask me about a new address" is one switch per policy, named
+   for the account it signs from.
+
+**API keys.** Only the working account's policy names keys — the coordinator
+applies them from that policy alone — and they sit under its Advanced. The
+wallet contract's form has no keys section and its stored policy names none.
+"Which keys run the wallet?" is not one of the questions on this page.
+
+**The rail**, titled "With these policies, OutLayer signs": one overline list
+per policy, "From the wallet contract" and "From the working account", each the
+summary of its form (what it allows, "Not:" lines, cautions). A policy whose
+JSON was edited by hand, or whose change is filed with its approvers, shows one
+line in place of its list.
+
+**Badges.** "Frozen by its policy" (`info`) while either stored policy freezes
+the agent; "Protected: both policies on chain" (`success`) when both are; else,
+with the warning sign, "Only the wallet contract's policy is on chain", "Only
+the working account's policy is on chain", or "No policy: the agent is
+unrestricted" (`warning`).
+
+**One transaction.** "Prepare …" prepares every policy that changed, the
+contract's first, and opens no wallet (by itself while neither changed policy
+is on chain yet). The button then names what it stores: "Sign and store the
+wallet contract's policy and the working account's", or the one policy that
+changed. The transaction carries one `store_wallet_policy` action per changed
+policy; the actions run in one receipt, so both are stored or neither, and the
+line under the button and the `TransactionFold` say so. Above the button the
+deposit line sums both storage deposits; under it "Nothing opens your wallet
+before you press the button", and while either policy is not on chain the
+binding warning names both accounts — the wallet contract and the working
+account — that the first store binds to the owner.
+
+**Notices.**
+
+* The two policies on chain have different approvers, threshold or lock: an
+  `info` banner says the wallet contract's are shown and a change writes them
+  into both.
+* A locked policy's change is filed with its approvers per policy: that
+  policy's form gives way to the filed text (`PendingChange`), the rail says it
+  waits for the votes, and until they vote the transaction carries the other
+  policy alone, if it changed.
+
+**Freeze, unfreeze and remove act on both.** On Wallets, an agent with a wallet
+contract is one row: freezing, unfreezing or removing it is one transaction
+acting on both policies, both applied or neither. The contract keeps each
+policy's freeze and lock on its own key; nothing in it ties the two together —
+the site sets them together.

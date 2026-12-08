@@ -69,15 +69,15 @@ test('the wallet is asked in two places, each reached from a click', () => {
 
 test('every button that sends says what it does, and a cost is said beside it, not in the label', () => {
   for (const label of [
-    /'Register as an owner'/,
-    /`Start the exit of generation \$\{owner\.generation\}`/,
-    /'Cancel the pending exit'/,
-    /the exit window \$\{drops \? 'at' : 'to'\} \$\{formatWindow\(chosen \?\? 0\)\}`/,
-    /'Cancel the pending approver change'/,
-    /the exit approvers`/,
-    /`Approve it as \$\{accountId\}`/,
-    /`Reject it as \$\{accountId\}`/,
-    /Sign to create the agent's wallet/,
+    /'Sign and register as an owner'/,
+    /`Sign and start the exit of generation \$\{owner\.generation\}`/,
+    /'Sign and cancel the pending exit'/,
+    /`Sign and \$\{drops \? 'keep' : longer \? 'raise' : 'lower'\} the exit window \$\{drops \? 'at' : 'to'\} \$\{formatWindow\(chosen \?\? 0\)\}`/,
+    /'Sign and cancel the pending approver change'/,
+    /`Sign and \$\{first \? 'set' : 'propose'\} the exit approvers`/,
+    /`Sign and approve it as \$\{accountId\}`/,
+    /`Sign and reject it as \$\{accountId\}`/,
+    /Sign and create the agent's wallet/,
   ]) {
     assert.match(PAGE, label);
   }

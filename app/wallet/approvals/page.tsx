@@ -623,24 +623,23 @@ function WalletApprovalsContent() {
                       Created: {formatDate(approval.created_at)}
                     </p>
  <div className="flex items-center space-x-2">
-                      <button
+                      <Button
+                        variant="danger"
                         onClick={() => handleVote(approval.id, 'reject')}
                         disabled={approvingId === approval.id}
- className="px-4 py-2 border border-destructive/40 text-destructive-text text-sm rounded-lg font-semibold hover:bg-destructive/10 disabled:opacity-50 cursor-pointer"
                       >
                         Reject
-                      </button>
-                      <button
+                      </Button>
+                      <Button
                         onClick={() => handleVote(approval.id, 'approve')}
                         disabled={
                           approvingId === approval.id ||
                           approval.op_check?.status !== 'match' ||
                           (approval.policy_text != null && !policyUpdateVotable(approval.policy_text))
                         }
- className="px-4 py-2 bg-accent text-on-accent text-sm rounded-lg font-semibold hover:bg-accent-hover disabled:opacity-50 cursor-pointer"
                       >
                         {approvingId === approval.id ? 'Processing...' : 'Approve'}
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 )}

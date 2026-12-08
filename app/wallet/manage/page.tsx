@@ -1,6 +1,9 @@
 'use client';
 
 import { PageHeader } from '@/components/ui/page-header';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { Banner, Working } from '@/components/wallet/OwnerPageParts';
 import { useState, useEffect, useCallback, Suspense, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useNearWallet } from '@/contexts/NearWalletContext';
@@ -382,10 +385,7 @@ function WalletManagePage() {
         title="Wallets"
         description="Policy-guarded agent wallets you control: freeze, unfreeze and edit policies."
         action={
-          <Link
-            href="/wallet/new"
-            className="inline-block rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover"
-          >
+          <Link href="/wallet/new" className={buttonVariants()}>
             New agent
           </Link>
         }
@@ -394,15 +394,15 @@ function WalletManagePage() {
       {accountId && <OwnerWalletsSection coordinatorUrl={coordinatorUrl} account={accountId} />}
 
       {error && (
- <div className="mb-4 rounded-md border border-destructive/30 bg-destructive/10 p-3">
- <p className="text-sm text-destructive-text">{error}</p>
-        </div>
+        <Banner tone="error" className="mb-4">
+          <p>{error}</p>
+        </Banner>
       )}
 
       {success && (
- <div className="mb-4 rounded-md border border-success/30 bg-success/10 p-3">
- <p className="text-sm text-success-text">{success}</p>
-        </div>
+        <Banner tone="success" className="mb-4">
+          <p>{success}</p>
+        </Banner>
       )}
 
       {/* Wallets with a key in this browser and no policy on chain */}
@@ -433,10 +433,7 @@ function WalletManagePage() {
                 <Link href="/subscription" className="text-sm text-accent-text hover:underline">
                   subscription
                 </Link>
-                <Link
-                  href={`/wallet?wallet=${encodeURIComponent(address)}`}
- className="px-3 py-1.5 text-sm bg-accent text-on-accent rounded hover:bg-accent-hover"
-                >
+                <Link href={`/wallet?wallet=${encodeURIComponent(address)}`} className={buttonVariants({ size: 'sm' })}>
                   Finish setup
                 </Link>
  </div>
@@ -446,27 +443,18 @@ function WalletManagePage() {
       ))}
 
       {loading ? (
- <div className="flex items-center justify-center py-12">
- <svg className="animate-spin h-8 w-8 text-accent-text" fill="none" viewBox="0 0 24 24">
- <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
- <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
- <span className="ml-3 text-muted-foreground">Loading wallets...</span>
-        </div>
+        <Working>Loading wallets...</Working>
       ) : walletsUnread ? (
-        <div className="max-w-3xl rounded-md border border-destructive/30 bg-destructive/10 p-3">
-          <p className="text-sm text-destructive-text">{walletsUnread}</p>
-        </div>
+        <Banner tone="error">
+          <p>{walletsUnread}</p>
+        </Banner>
       ) : wallets.length === 0 && !apiKeyWallet ? (
         <EmptyState
           title="No wallet policies yet"
           description="Create an agent here, or let one register itself with your account as controller."
           action={
             <div className="flex items-center gap-4">
-              <Link
-                href="/wallet/new"
-                className="inline-block rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover"
-              >
+              <Link href="/wallet/new" className={buttonVariants()}>
                 New agent
               </Link>
               <Link href="/docs/agent-custody" className="text-sm font-semibold text-accent-text hover:underline">
@@ -550,12 +538,12 @@ function WalletManagePage() {
                     {walletKey ? (
                       <Link
                         href={`/wallet?wallet=${encodeURIComponent(agentPubkey.replace(/^ed25519:/, ''))}`}
- className="px-3 py-1.5 text-sm border border-accent text-accent-text rounded hover:bg-accent/10"
+                        className={buttonVariants({ variant: 'outline', size: 'sm' })}
                       >
                         Edit Policy
                       </Link>
                     ) : (
- <span className="px-3 py-1.5 text-sm border border-border-strong text-faint-foreground rounded cursor-not-allowed" title="Save an API key first to edit policy">
+                      <span className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'cursor-not-allowed opacity-50')} title="Save an API key first to edit policy">
                         Edit Policy
                       </span>
                     )}
@@ -646,28 +634,33 @@ function WalletManagePage() {
                           ? savedKeys[wallet.wallet_pubkey]
                           : savedKeys[wallet.wallet_pubkey].substring(0, 6) + '...' + savedKeys[wallet.wallet_pubkey].slice(-4)}
                       </code>
-                      <button
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-auto px-1"
                         onClick={() => setRevealedKeys((prev) => {
                           const next = new Set(prev);
                           next.has(wallet.wallet_pubkey) ? next.delete(wallet.wallet_pubkey) : next.add(wallet.wallet_pubkey);
                           return next;
                         })}
- className="text-xs text-faint-foreground hover:text-foreground cursor-pointer"
                       >
                         {revealedKeys.has(wallet.wallet_pubkey) ? 'hide' : 'show'}
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant="link"
+                        size="sm"
+                        className="h-auto px-0"
                         onClick={() => { navigator.clipboard.writeText(savedKeys[wallet.wallet_pubkey]); setSuccess('API key copied'); setTimeout(() => setSuccess(null), 2000); }}
- className="text-xs text-accent-text hover:underline"
                       >
                         copy
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
                         onClick={() => { removeWalletKey(wallet.wallet_pubkey); setSavedKeys((prev) => { const n = { ...prev }; delete n[wallet.wallet_pubkey]; return n; }); }}
- className="text-xs text-destructive-text hover:opacity-80 cursor-pointer"
                       >
                         remove
-                      </button>
+                      </Button>
                       {/* The way in to a subscription for this agent. It
                           belongs to one of the agent's PAYMENT keys, which the
                           page asks for — the saved `wk_` does not name one. */}
@@ -696,7 +689,10 @@ function WalletManagePage() {
  className="flex-1 px-2 py-1 border border-border-strong bg-background rounded text-xs font-mono outline-none focus:border-accent"
                         autoFocus
                       />
-                      <button
+                      <Button
+                        variant="link"
+                        size="sm"
+                        className="h-auto px-0"
                         onClick={() => {
                           if (keyInput.trim()) {
                             saveWalletKey(wallet.wallet_pubkey, keyInput.trim());
@@ -705,21 +701,22 @@ function WalletManagePage() {
                             setShowKeyInput(null);
                           }
                         }}
- className="text-xs text-accent-text hover:underline"
                       >
                         save
-                      </button>
- <button onClick={() => { setShowKeyInput(null); setKeyInput(''); }} className="text-xs text-faint-foreground hover:text-foreground cursor-pointer">
+                      </Button>
+                      <Button variant="ghost" size="sm" className="h-auto px-1" onClick={() => { setShowKeyInput(null); setKeyInput(''); }}>
                         cancel
-                      </button>
+                      </Button>
                     </div>
                   ) : (
-                    <button
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="h-auto px-0"
                       onClick={() => { setShowKeyInput(wallet.wallet_pubkey); setKeyInput(''); }}
- className="text-xs text-accent-text hover:underline"
                     >
                       + Save to browser
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -743,15 +740,15 @@ function WalletManagePage() {
           action={
             confirming.targets.length > 1
               ? confirming.action === 'freeze'
-                ? 'Sign: freeze both policies'
+                ? 'Sign and freeze both policies'
                 : confirming.action === 'unfreeze'
-                  ? 'Sign: unfreeze both policies'
-                  : 'Sign: remove both policies'
+                  ? 'Sign and unfreeze both policies'
+                  : 'Sign and remove both policies'
               : confirming.action === 'freeze'
-                ? 'Sign: freeze the wallet'
+                ? 'Sign and freeze the wallet'
                 : confirming.action === 'unfreeze'
-                  ? 'Sign: unfreeze the wallet'
-                  : 'Sign: remove the policy'
+                  ? 'Sign and unfreeze the wallet'
+                  : 'Sign and remove the policy'
           }
           destructive={confirming.action !== 'unfreeze'}
           busy={submitting}
@@ -851,13 +848,9 @@ function SavedInThisBrowser({
               <p className="break-all font-mono text-xs text-foreground">{walletPubkey.replace(/^ed25519:/, '')}</p>
               <p className="mt-0.5 font-mono text-xs text-muted-foreground">{maskedWalletKey(apiKey)}</p>
             </div>
-            <button
-              type="button"
-              onClick={() => onAsk(walletPubkey)}
-              className="text-xs text-destructive-text hover:opacity-80 cursor-pointer"
-            >
+            <Button type="button" variant="danger" size="sm" onClick={() => onAsk(walletPubkey)}>
               Remove from this browser
-            </button>
+            </Button>
           </li>
         ))}
       </ul>
@@ -897,18 +890,18 @@ function IconAction({
   children: ReactNode;
 }) {
   return (
-    <button
+    <Button
       type="button"
+      variant="outline"
+      size="icon"
       title={title}
       aria-label={title}
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex h-8 w-8 items-center justify-center rounded border border-border-strong text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50 ${
-        destructive ? 'hover:text-destructive-text' : 'hover:text-foreground'
-      }`}
+      className={cn('h-8 w-8 text-muted-foreground', destructive && 'hover:border-destructive/40 hover:text-destructive-text')}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 

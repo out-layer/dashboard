@@ -861,7 +861,7 @@ function SecretsPageContent() {
    </div>
         </div>
         {!focus && openPersonal.length > 0 && !noticeDismissed && (
-          <div className="bg-warning/10 border border-warning/40 rounded-md p-4 text-sm text-warning-text flex items-start justify-between gap-4">
+          <div className="bg-warning/10 border border-warning/40 rounded-md p-4 text-sm text-warning flex items-start justify-between gap-4">
             <span>
               {openPersonal.length} of your project secrets admit everyone: anyone who names such a secret can
               run that project with it. Keep that for an app&rsquo;s own credential named in its manifest;

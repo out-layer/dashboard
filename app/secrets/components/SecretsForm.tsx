@@ -1334,7 +1334,7 @@ export function SecretsForm({
             />
           )}
           {keptAccess === null && accessCondition.type === 'AllowAll' && sourceType === 'project' && (
- <p className="mt-2 text-xs text-warning-text">
+ <p className="mt-2 text-xs text-warning">
               Everyone: anyone who names this secret can run this project with it. Keep this only
               for the app&rsquo;s own credential named in its manifest; a personal secret should
               whitelist you and the agents you hand it to.

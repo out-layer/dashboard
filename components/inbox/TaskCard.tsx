@@ -172,7 +172,7 @@ function IconButton({ title, onClick, disabled, children }: { title: string; onC
       aria-label={title}
       onClick={onClick}
       disabled={disabled}
-      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-card-muted hover:text-foreground disabled:opacity-50"
     >
       {children}
     </button>

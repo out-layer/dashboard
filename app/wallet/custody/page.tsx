@@ -5,6 +5,7 @@ import { KeyPair } from '@near-js/crypto';
 import { PageHeader } from '@/components/ui/page-header';
 import { useNearWallet } from '@/contexts/NearWalletContext';
 import { SkillUrlBox } from '@/components/ui/skill-url-box';
+import { Working } from '@/components/wallet/OwnerPageParts';
 import { getCoordinatorApiUrl } from '@/lib/api';
 import { getVaultNetworkConfig } from '@/lib/vault';
 import {
@@ -656,11 +657,16 @@ function Inner({ token, to, linkError }: { token: string | null; to: string | nu
             ? movesOff
               ? `Move your agent to ${agentAccount}`
               : 'Give the key to your agent'
-            : where === 'deterministic'
-              ? 'Create the wallet'
-              : where === 'sub-account'
-                ? `Create ${agentAccount}`
-                : `Install on ${owner}`;
+            : created
+              ? // the owner's transaction is on chain: the page's own work is left, no wallet
+                where === 'deterministic'
+                ? 'Create the wallet'
+                : `Create ${agentAccount}`
+              : where === 'deterministic'
+                ? 'Sign and create the wallet'
+                : where === 'sub-account'
+                  ? `Sign and create ${agentAccount}`
+                  : `Sign and install on ${owner}`;
 
   const copyAddress = async () => {
     try {
@@ -699,119 +705,112 @@ function Inner({ token, to, linkError }: { token: string | null; to: string | nu
             : 'sign';
 
   return (
-    <div className="mx-auto w-full max-w-2xl">
-      <PageHeader
-        title="Set up your agent's wallet"
-        description="Your agent keeps its funds in a wallet of its own on NEAR. The wallet contract moves funds only under two ML-DSA-65 signatures: your agent's, and OutLayer's enclave, which signs only what your rules allow."
-      />
+    <div className="space-y-4">
+      {token === '' && (
+        <div className="max-w-3xl space-y-4">
+          <p className="text-sm text-muted-foreground">This page opens from the link your agent gives you. Ask the agent for the link.</p>
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">
+              An agent that does not know how yet: give it this skill and ask it to set up on-chain custody.
+            </p>
+            <SkillUrlBox url={SKILL_URL} />
+          </div>
+        </div>
+      )}
+      {(error || tokenError) && <Failure>{error || tokenError}</Failure>}
+      {token && !tokenError && !setup && !error && <Working>Reading the link…</Working>}
 
-      <div className="space-y-4">
-        {token === '' && (
-          <>
-            <p className="text-sm text-muted-foreground">This page opens from the link your agent gives you. Ask the agent for the link.</p>
-            <div className="space-y-2">
-              <p className="text-sm text-muted-foreground">
-                An agent that does not know how yet: give it this skill and ask it to set up on-chain custody.
-              </p>
-              <SkillUrlBox url={SKILL_URL} />
-            </div>
-          </>
-        )}
-        {(error || tokenError) && <Failure>{error || tokenError}</Failure>}
-        {token && !tokenError && !setup && !error && <p className="text-sm text-muted-foreground">Reading the link…</p>}
+      {stage === 'connect' && setup && <ConnectScreen owner={setup.owner} onConnect={connect} />}
+      {stage === 'wrong' && <WrongAccountScreen connected={accountId ?? ''} owner={owner} />}
+      {stage === 'sign' && (
+        <SignScreen
+          busy={!!busy}
+          waiting={busy === 'key'}
+          signDisabled={!nameOk}
+          onSign={deriveKey}
+          mismatch={mismatch && setup?.current_contract ? { why: mismatch.why, account: setup.current_contract.account_id } : null}
+          onReplace={replaceContract}
+          options={options}
+        />
+      )}
+      {stage === 'create' && (
+        <CreateScreen
+          title={handOnly ? "Give your agent its key" : "Create your agent's wallet"}
+          cost={costOfStep2}
+          label={step2Label}
+          busy={!!busy}
+          onCreate={createWallet}
+          onBack={!created ? restart : null}
+          options={replacing ? options : null}
+        />
+      )}
+      {stage === 'give' && recordedAccount && (
+        <GiveKeyScreen
+          text={`This wallet has its wallet contract, ${recordedAccount}. Your wallet signs a message that names ${agentAccount} and your agent's key: only with it does your agent get its key${movesOff ? ` and move from ${movesOff}; the funds in ${movesOff} stay there` : ''}. Nothing is sent and nothing is paid.`}
+          label={busy === 'word' ? 'Waiting for your wallet…' : busy === 'hand' ? 'Handing the key to your agent…' : movesOff ? `Sign and move your agent to ${agentAccount}` : 'Sign and give the key to your agent'}
+          busy={!!busy}
+          onGive={giveKey}
+        />
+      )}
+      {stage === 'ready' && finished && setup && (
+        <ReadyScreen
+          account={finished}
+          walletId={setup.wallet_id}
+          copied={copied}
+          onCopy={copyAddress}
+          howItWorks={
+            <ul className="list-disc space-y-2 pl-5 text-xs">
+              {finished.startsWith('0s') && (
+                <li>The wallet&apos;s address is an address, not a name: it is made from your agent&apos;s keys.</li>
+              )}
+              <li>
+                {finished === setup?.owner
+                  ? 'The wallet contract moves funds only under both signatures, and the enclave signs only what your rules allow. Your own keys stay on this account and can still move everything on it without them.'
+                  : 'Funds sent to the wallet move only under both signatures, and the enclave signs only what your rules allow.'}
+              </li>
+              <li>
+                Your agent&apos;s OutLayer wallet pays the fee of each move: keep 0.5 NEAR on it. A move is checked against 0.3
+                NEAR of gas and spends about 0.0006 NEAR.
+              </li>
+              <li>
+                To make the agent&apos;s key again, sign the same message on this page with a new link from the agent. To take
+                everything out without OutLayer, use the owner&apos;s exit.
+              </li>
+            </ul>
+          }
+        />
+      )}
 
-        {stage === 'connect' && setup && <ConnectScreen owner={setup.owner} onConnect={connect} />}
-        {stage === 'wrong' && <WrongAccountScreen connected={accountId ?? ''} owner={owner} />}
-        {stage === 'sign' && (
-          <SignScreen
-            busy={!!busy}
-            waiting={busy === 'key'}
-            signDisabled={!nameOk}
-            onSign={deriveKey}
-            mismatch={mismatch && setup?.current_contract ? { why: mismatch.why, account: setup.current_contract.account_id } : null}
-            onReplace={replaceContract}
-            options={options}
-          />
-        )}
-        {stage === 'create' && (
-          <CreateScreen
-            title={handOnly ? "Give your agent its key" : "Create your agent's wallet"}
-            cost={costOfStep2}
-            label={step2Label}
-            busy={!!busy}
-            onCreate={createWallet}
-            onBack={!created ? restart : null}
-            options={replacing ? options : null}
-          />
-        )}
-        {stage === 'give' && recordedAccount && (
-          <GiveKeyScreen
-            text={`This wallet has its wallet contract, ${recordedAccount}. Your wallet signs a message that names ${agentAccount} and your agent's key: only with it does your agent get its key${movesOff ? ` and move from ${movesOff}; the funds in ${movesOff} stay there` : ''}. Nothing is sent and nothing is paid.`}
-            label={busy === 'word' ? 'Waiting for your wallet…' : busy === 'hand' ? 'Handing the key to your agent…' : movesOff ? `Sign and move your agent to ${agentAccount}` : 'Sign and give the key to your agent'}
-            busy={!!busy}
-            onGive={giveKey}
-          />
-        )}
-        {stage === 'ready' && finished && setup && (
-          <ReadyScreen
-            account={finished}
-            walletId={setup.wallet_id}
-            copied={copied}
-            onCopy={copyAddress}
-            howItWorks={
-              <ul className="list-disc space-y-2 pl-5 text-xs">
-                {finished.startsWith('0s') && (
-                  <li>The wallet&apos;s address is an address, not a name: it is made from your agent&apos;s keys.</li>
-                )}
-                <li>
-                  {finished === setup?.owner
-                    ? 'The wallet contract moves funds only under both signatures, and the enclave signs only what your rules allow. Your own keys stay on this account and can still move everything on it without them.'
-                    : 'Funds sent to the wallet move only under both signatures, and the enclave signs only what your rules allow.'}
-                </li>
-                <li>
-                  Your agent&apos;s OutLayer wallet pays the fee of each move: keep 0.5 NEAR on it. A move is checked against 0.3
-                  NEAR of gas and spends about 0.0006 NEAR.
-                </li>
-                <li>
-                  To make the agent&apos;s key again, sign the same message on this page with a new link from the agent. To take
-                  everything out without OutLayer, use the owner&apos;s exit.
-                </li>
-              </ul>
-            }
-          />
-        )}
-
-        {(stage === 'sign' || stage === 'create' || stage === 'give') && setup && (
-          <Details
-            rows={[
-              ['Owner', setup.owner],
-              ["Agent's OutLayer wallet", setup.wallet_id],
-              ['Network', network],
-              ['Wallet contract', WALLET_CONTRACT_CODE_HASH],
-              ['Its signatures', `${WALLET_STANDARD}: two ML-DSA-65 keys`],
-              // the enclave's key only once the keystore's statement of it was checked (step 1)
-              ...(pair
-                ? ([
-                    ["Agent's key (hash)", pair.slice(0, 64)],
-                    ["Enclave's key (hash)", pair.slice(64)],
-                    ['Root of the enclave\'s key', root ?? ''],
-                    ['Its pair of key hashes', pair],
-                    ['Its account', agentAccount],
-                  ] as Array<[string, string]>)
-                : []),
-            ]}
-            note={
-              where === 'deterministic' && !current ? (
-                <>
-                  Step 2 sends the NEAR to a one-time key this page makes in this tab and stores nowhere. With it the page creates
-                  the wallet contract at its address (the hash of the published contract and the pair of key hashes above, so the account holds
-                  no key and runs nothing else), deletes the key&apos;s own account, and the rest of the NEAR returns to you.
-                </>
-              ) : null
-            }
-          />
-        )}
-      </div>
+      {(stage === 'sign' || stage === 'create' || stage === 'give') && setup && (
+        <Details
+          rows={[
+            ['Owner', setup.owner],
+            ["Agent's OutLayer wallet", setup.wallet_id],
+            ['Network', network],
+            ['Wallet contract', WALLET_CONTRACT_CODE_HASH],
+            ['Its signatures', `${WALLET_STANDARD}: two ML-DSA-65 keys`],
+            // the enclave's key only once the keystore's statement of it was checked (step 1)
+            ...(pair
+              ? ([
+                  ["Agent's key (hash)", pair.slice(0, 64)],
+                  ["Enclave's key (hash)", pair.slice(64)],
+                  ['Root of the enclave\'s key', root ?? ''],
+                  ['Its pair of key hashes', pair],
+                  ['Its account', agentAccount],
+                ] as Array<[string, string]>)
+              : []),
+          ]}
+          note={
+            where === 'deterministic' && !current ? (
+              <>
+                Step 2 sends the NEAR to a one-time key this page makes in this tab and stores nowhere. With it the page creates
+                the wallet contract at its address (the hash of the published contract and the pair of key hashes above, so the account holds
+                no key and runs nothing else), deletes the key&apos;s own account, and the rest of the NEAR returns to you.
+              </>
+            ) : null
+          }
+        />
+      )}
     </div>
   );
 }
@@ -824,8 +823,14 @@ function Gate() {
 
 export default function Page() {
   return (
-    <Suspense fallback={<div className="mx-auto max-w-3xl px-4 py-8">Loading…</div>}>
-      <Gate />
-    </Suspense>
+    <div className="w-full">
+      <PageHeader
+        title="Set up your agent's wallet"
+        description="Your agent keeps its funds in a wallet of its own on NEAR. The wallet contract moves funds only under two ML-DSA-65 signatures: your agent's, and OutLayer's enclave, which signs only what your rules allow."
+      />
+      <Suspense fallback={<Working>Loading…</Working>}>
+        <Gate />
+      </Suspense>
+    </div>
   );
 }

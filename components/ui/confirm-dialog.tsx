@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef, type ReactNode } from 'react';
+import { Button } from '@/components/ui/button';
 
 /**
  * A dialog that says what an action will do before the wallet is opened for
@@ -58,23 +59,12 @@ export function ConfirmDialog({
           </p>
         )}
         <div className="mt-5 flex justify-end gap-2">
-          <button
-            ref={cancel}
-            type="button"
-            onClick={onClose}
-            disabled={busy}
-            className="rounded border border-border-strong px-3 py-1.5 text-sm text-foreground hover:bg-muted disabled:opacity-50"
-          >
+          <Button ref={cancel} type="button" variant="outline" size="sm" onClick={onClose} disabled={busy}>
             Cancel
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            disabled={busy}
-            className={`rounded px-3 py-1.5 text-sm text-white hover:opacity-90 disabled:opacity-50 ${destructive ? 'bg-destructive' : 'bg-accent'}`}
-          >
-            {busy ? 'Waiting for the wallet…' : action}
-          </button>
+          </Button>
+          <Button type="button" variant={destructive ? 'destructive' : 'default'} size="sm" onClick={onConfirm} disabled={busy}>
+            {busy ? 'Waiting for your wallet…' : action}
+          </Button>
         </div>
       </div>
     </div>

@@ -12,9 +12,10 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { actionCreators } from '@near-js/transactions';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { RequireWallet } from '@/components/ui/require-wallet';
+import { Banner, FIELD, Fold, Row, Section, Working } from '@/components/wallet/OwnerPageParts';
 import { useNearWallet } from '@/contexts/NearWalletContext';
 import { getCoordinatorApiUrl } from '@/lib/api';
 import { toBase64 } from '@/lib/inbox/crypto';
@@ -44,37 +45,29 @@ const LANDING_READ_MS = 1500;
 const LANDING_READS = 10;
 const ONE_YOCTO = BigInt(1);
 
-const field =
-  'h-9 rounded-lg border border-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-accent';
-
 function Failure({ children }: { children: ReactNode }) {
-  return <p className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive-text">{children}</p>;
+  return <Banner tone="error">{children}</Banner>;
 }
 
 function Done({ children }: { children: ReactNode }) {
-  return <div className="rounded-md border border-success/30 bg-success/10 p-3 text-sm text-foreground">{children}</div>;
-}
-
-function Section({ title, about, children }: { title: string; about?: ReactNode; children: ReactNode }) {
-  return (
-    <section className="max-w-3xl space-y-3 rounded-lg border border-border bg-card p-5">
-      <h2 className="text-sm font-semibold text-foreground">{title}</h2>
-      {about && <p className="text-sm text-muted-foreground">{about}</p>}
-      {children}
-    </section>
-  );
+  return <Banner tone="success">{children}</Banner>;
 }
 
 /** The steps of a wallet from a link, as the owner goes through them: done, current, to come. */
-function LinkSteps({ current, fee }: { current: 1 | 2 | 3; fee: string | null }) {
-  const steps: Array<[string, string]> = [
-    ['Register as an owner', fee ? `One transaction, ${fee} NEAR, once for this account` : 'One transaction, once for this account'],
-    ["Create the agent's wallet", 'One signature in your wallet: free, moves nothing'],
-    ['Back to your agent', 'It sees the wallet and goes on by itself'],
+function LinkSteps({ current, fee, account }: { current: 1 | 2 | 3; fee: string | null; account?: string | null }) {
+  // [name, what it takes, what it says once done]
+  const steps: Array<[string, string, string]> = [
+    [
+      'Register as an owner',
+      fee ? `One transaction, ${fee} NEAR, once for this account` : 'One transaction, once for this account',
+      account ? `Done: ${account} is registered` : 'Done: this account is registered',
+    ],
+    ["Create the agent's wallet", 'One signature in your wallet: free, moves nothing', "Done: the agent's wallet is created"],
+    ['Back to your agent', 'It sees the wallet and goes on by itself', 'Done'],
   ];
   return (
     <ol className="max-w-3xl grid gap-2 sm:grid-cols-3">
-      {steps.map(([name, what], i) => {
+      {steps.map(([name, what, done], i) => {
         const n = i + 1;
         const state = n < current ? 'done' : n === current ? 'now' : 'later';
         return (
@@ -87,20 +80,11 @@ function LinkSteps({ current, fee }: { current: 1 | 2 | 3; fee: string | null })
             <p className="font-semibold text-foreground">
               {state === 'done' ? '✓' : n}. {name}
             </p>
-            <p className="text-muted-foreground">{what}</p>
+            <p className="text-muted-foreground">{state === 'done' ? done : what}</p>
           </li>
         );
       })}
     </ol>
-  );
-}
-
-function Row({ name, children }: { name: string; children: ReactNode }) {
-  return (
-    <tr className="border-b border-border last:border-0">
-      <td className="py-1.5 pr-4 align-top text-muted-foreground">{name}</td>
-      <td className="break-all py-1.5 text-foreground">{children}</td>
-    </tr>
   );
 }
 
@@ -244,7 +228,7 @@ function RegisterForm({ exit }: { exit: Exit }) {
         Exit window
         <input
           type="number"
-          className={`${field} w-24`}
+          className={`${FIELD} w-24`}
           min={config.minWindowSecs / unit}
           max={config.maxWindowSecs / unit}
           value={hours ?? config.defaultWindowSecs / unit}
@@ -276,7 +260,7 @@ function RegisterForm({ exit }: { exit: Exit }) {
           )
         }
       >
-        {busy === 'register' ? 'Waiting for the wallet…' : 'Register as an owner'}
+        {busy === 'register' ? 'Waiting for your wallet…' : 'Sign and register as an owner'}
       </Button>
       <Outcome exit={exit} of={['register']} />
     </>
@@ -417,24 +401,23 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
             </Button>
           </>
         ) : (
-          <p className="text-sm text-muted-foreground">Checking the link with OutLayer…</p>
+          <Working>Checking the link with OutLayer…</Working>
         )}
       </Section>
     );
   }
   const expired = prepared.expires_at * 1000 < readAt;
   const trust = (
-    <div className="space-y-1 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
+    <Banner tone="warning">
       <p>
         Continue only if this link came from an agent you run or trust: whoever made it holds the wallet&apos;s key and spends what it holds,
         within the policy you set.
       </p>
       <p className="text-muted-foreground">This is a new wallet at a new address: nothing moves into it by itself.</p>
-    </div>
+    </Banner>
   );
   const whatTheLinkAsks = (
-    <details className="text-sm text-muted-foreground [&>summary]:cursor-pointer [&>summary]:select-none">
-      <summary>What this link asks for</summary>
+    <Fold summary="What this link asks for">
       <table className="mt-3 w-full text-sm">
         <tbody>
           <Row name="Owner">
@@ -457,33 +440,34 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
         Funds of a wallet the agent already uses are sent over by an ordinary transfer, and a
         Hyperliquid or Polymarket account belongs to the wallet it was opened from, so it is opened again under this one.
       </p>
-    </details>
+    </Fold>
   );
 
   if (created) {
     return (
       <>
-        <LinkSteps current={3} fee={fee} />
+        <LinkSteps current={3} fee={fee} account={accountId} />
         <Section title="Done: your agent's wallet is created">
           <Done>
             <p>
-              Nothing else to do on this page. Go back to your agent: it sees the wallet by itself and goes on. You own the wallet and can take
-              its keys out of OutLayer at any time.
+              Nothing else to do on this page. Go back to your agent and tell it the account you signed with: it sees the wallet by itself and
+              goes on. You own the wallet and can take its keys out of OutLayer at any time.
             </p>
           </Done>
           <p className="text-sm text-foreground">
-            Next: set what the agent may do with it. Until you set a policy, the agent can move everything the wallet holds.
+            The policy: what the agent may do with the wallet. If your agent is setting up a wallet contract, it sends you a second link for
+            that next; set the policies after it, on the page that shows the wallet contract&apos;s and the working account&apos;s together.
+            Otherwise set it before the agent holds money: until then the agent can move everything the wallet holds.
           </p>
           <div className="flex flex-wrap gap-3">
-            <a href="/wallet/manage" className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover">
-              Set the agent&apos;s policy
+            <a href="/wallet/manage" className={buttonVariants({ variant: 'outline' })}>
+              Set a policy now
             </a>
-            <a href="/exit" className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted">
+            <a href="/exit" className={buttonVariants({ variant: 'outline' })}>
               Your exit settings
             </a>
           </div>
-          <details className="text-sm text-muted-foreground [&>summary]:cursor-pointer [&>summary]:select-none">
-            <summary>Details of the wallet</summary>
+          <Fold summary="Details of the wallet">
             <table className="mt-3 w-full text-sm">
               <tbody>
                 <Row name="Wallet id">
@@ -497,7 +481,7 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
                 </Row>
               </tbody>
             </table>
-          </details>
+          </Fold>
         </Section>
       </>
     );
@@ -512,14 +496,14 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
   if (owner === undefined) {
     return (
       <Section title="A wallet from a link">
-        <p className="text-sm text-muted-foreground">Reading your account&apos;s record…</p>
+        <Working>Reading your account&apos;s record…</Working>
       </Section>
     );
   }
   if (owner === null) {
     return (
       <>
-        <LinkSteps current={1} fee={fee} />
+        <LinkSteps current={1} fee={fee} account={accountId} />
         <Section
           title="Register as an owner"
           about={
@@ -554,14 +538,14 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
   }
   return (
     <>
-      <LinkSteps current={2} fee={fee} />
+      <LinkSteps current={2} fee={fee} account={accountId} />
       <Section
         title="Create the agent's wallet"
         about="Your wallet signs a message that creates the agent's wallet and gives the agent its key. From then on the agent works with this wallet, within the policy you set."
       >
         {trust}
         <Button disabled={busy} onClick={() => void create()}>
-          {busy ? 'Waiting for your wallet…' : "Sign to create the agent's wallet"}
+          {busy ? 'Waiting for your wallet…' : "Sign and create the agent's wallet"}
         </Button>
         {whatTheLinkAsks}
         {error && <Failure>{error}</Failure>}
@@ -610,17 +594,17 @@ function Status({ exit }: { exit: Exit }) {
 
       {pendingExit ? (
         <>
-          <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
+          <Banner tone="warning">
             <p className="font-medium">An exit is pending (nonce {pendingExit.nonce}).</p>
-            <p className="mt-1">
+            <p>
               {now < pendingExit.finalizeAfter.getTime()
                 ? `The key can be claimed from ${pendingExit.finalizeAfter.toLocaleString()}`
                 : 'The key can be claimed now'}{' '}
               until {pendingExit.finalizeBefore.toLocaleString()}.
               {owner.approvers.length > 0 && ` Approved by ${pendingExit.approvals.length} of the ${owner.threshold} needed.`}
             </p>
-            <p className="mt-1">If you did not start it, someone holds a key of this account: cancel it, then rotate the account&apos;s keys.</p>
-          </div>
+            <p>If you did not start it, someone holds a key of this account: cancel it, then rotate the account&apos;s keys.</p>
+          </Banner>
           <p className="text-sm text-muted-foreground">
             The claim is made with <span className="font-mono">customer-recovery owner-exit claim</span>, not here: MPC&apos;s answer is encrypted to
             a one-time key that must be written to a file before the transaction is sent, and the master it opens must never pass through a browser.
@@ -630,7 +614,7 @@ function Status({ exit }: { exit: Exit }) {
             disabled={busy !== null}
             onClick={() => void send('cancel', 'cancel_exit', {}, ONE_YOCTO, (record) => !record?.pending, 'The pending exit is cancelled.')}
           >
-            {busy === 'cancel' ? 'Waiting for the wallet…' : 'Cancel the pending exit'}
+            {busy === 'cancel' ? 'Waiting for your wallet…' : 'Sign and cancel the pending exit'}
           </Button>
         </>
       ) : approverChange ? (
@@ -639,7 +623,7 @@ function Status({ exit }: { exit: Exit }) {
           disabled={busy !== null}
           onClick={() => void send('cancel', 'cancel_exit', {}, ONE_YOCTO, (record) => !record?.pending, 'The pending approver change is cancelled.')}
         >
-          {busy === 'cancel' ? 'Waiting for the wallet…' : 'Cancel the pending approver change'}
+          {busy === 'cancel' ? 'Waiting for your wallet…' : 'Sign and cancel the pending approver change'}
         </Button>
       ) : (
         <>
@@ -654,7 +638,7 @@ function Status({ exit }: { exit: Exit }) {
             </p>
           </div>
           <Button
-            variant="outline"
+            variant="danger"
             disabled={busy !== null || !owner.escrow_check}
             onClick={() =>
               void send(
@@ -668,8 +652,8 @@ function Status({ exit }: { exit: Exit }) {
             }
           >
             {busy === 'initiate'
-              ? 'Waiting for the wallet…'
-              : `Start the exit of generation ${owner.generation}`}
+              ? 'Waiting for your wallet…'
+              : `Sign and start the exit of generation ${owner.generation}`}
           </Button>
         </>
       )}
@@ -714,7 +698,7 @@ function Window({ exit }: { exit: Exit }) {
         New window
         <input
           type="number"
-          className={`${field} w-24`}
+          className={`${FIELD} w-24`}
           min={config.minWindowSecs / unit}
           max={config.maxWindowSecs / unit}
           value={typed ?? ''}
@@ -748,10 +732,10 @@ function Window({ exit }: { exit: Exit }) {
         }
       >
         {busy === 'window'
-          ? 'Waiting for the wallet…'
+          ? 'Waiting for your wallet…'
           : valid
-            ? `${drops ? 'Keep' : longer ? 'Raise' : 'Lower'} the exit window ${drops ? 'at' : 'to'} ${formatWindow(chosen ?? 0)}`
-            : 'Change the exit window'}
+            ? `Sign and ${drops ? 'keep' : longer ? 'raise' : 'lower'} the exit window ${drops ? 'at' : 'to'} ${formatWindow(chosen ?? 0)}`
+            : 'Sign and change the exit window'}
       </Button>
       <Outcome exit={exit} of={['window']} />
     </Section>
@@ -799,7 +783,7 @@ function Approvers({ exit }: { exit: Exit }) {
     >
       <div className="flex flex-wrap items-center gap-2">
         <input
-          className={`${field} min-w-0 flex-1 font-mono`}
+          className={`${FIELD} min-w-0 flex-1 font-mono`}
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
           placeholder="alice.near, bob.near"
@@ -808,11 +792,11 @@ function Approvers({ exit }: { exit: Exit }) {
         />
         <label className="flex items-center gap-2 text-sm text-foreground">
           threshold
-          <input type="number" min={1} className={`${field} w-20`} value={threshold} onChange={(event) => setThreshold(Number(event.target.value))} />
+          <input type="number" min={1} className={`${FIELD} w-20`} value={threshold} onChange={(event) => setThreshold(Number(event.target.value))} />
         </label>
       </div>
       <Button variant="outline" disabled={busy !== null || (first && !typed.trim())} onClick={set}>
-        {busy === 'approvers' ? 'Waiting for the wallet…' : `${first ? 'Set' : 'Propose'} the exit approvers`}
+        {busy === 'approvers' ? 'Waiting for your wallet…' : `Sign and ${first ? 'set' : 'propose'} the exit approvers`}
       </Button>
       {refused && <Failure>{refused}</Failure>}
     </Section>
@@ -851,7 +835,7 @@ function Vote({ exit }: { exit: Exit }) {
     <Section title="Vote as an approver" about="If another owner named this account as an exit approver, their pending exit or approver change waits for your vote.">
       <div className="flex flex-wrap gap-2">
         <input
-          className={`${field} min-w-0 flex-1 font-mono`}
+          className={`${FIELD} min-w-0 flex-1 font-mono`}
           value={typed}
           onChange={(event) => setTyped(event.target.value)}
           placeholder="the owner's account"
@@ -894,10 +878,10 @@ function Vote({ exit }: { exit: Exit }) {
                 ).then(look)
               }
             >
-              {voted ? 'You approved it' : busy === 'approve' ? 'Waiting for the wallet…' : `Approve it as ${accountId}`}
+              {voted ? 'You approved it' : busy === 'approve' ? 'Waiting for your wallet…' : `Sign and approve it as ${accountId}`}
             </Button>
             <Button
-              variant="outline"
+              variant="danger"
               disabled={busy !== null || voted}
               onClick={() =>
                 void send(
@@ -910,7 +894,7 @@ function Vote({ exit }: { exit: Exit }) {
                 ).then(look)
               }
             >
-              {busy === 'reject' ? 'Waiting for the wallet…' : `Reject it as ${accountId}`}
+              {busy === 'reject' ? 'Waiting for your wallet…' : `Sign and reject it as ${accountId}`}
             </Button>
           </div>
         </>
@@ -961,7 +945,7 @@ function Header() {
 
 export default function Page() {
   return (
-    <div className="space-y-6">
+    <div className="w-full">
       <Suspense fallback={null}>
         <Header />
       </Suspense>

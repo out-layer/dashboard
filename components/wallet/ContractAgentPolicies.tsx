@@ -1062,20 +1062,34 @@ export function ContractAgentPolicies({
             )}
             <TransactionFold>
               <li>
-                Stores each policy, encrypted to the keystore enclave, in <span className="font-mono">{contractId}</span>: the
-                wallet contract&apos;s under the key the enclave derives for it,{' '}
-                <span className="break-all font-mono">{wallet.contractPolicyPubkey}</span>; the working account&apos;s under
-                its own key, <span className="break-all font-mono">{pubkey.agent}</span>.
+                {sendingPolicies.length === 1 ? 'Stores this policy' : 'Stores each policy'}, encrypted to the keystore enclave, in{' '}
+                <span className="font-mono">{contractId}</span>:{' '}
+                {sendingPolicies.includes('wallet_contract') && (
+                  <>
+                    the wallet contract&apos;s under the key the enclave derives for it,{' '}
+                    <span className="break-all font-mono">{wallet.contractPolicyPubkey}</span>
+                    {sendingPolicies.includes('agent') ? '; ' : '.'}
+                  </>
+                )}
+                {sendingPolicies.includes('agent') && (
+                  <>
+                    the working account&apos;s under its own key, <span className="break-all font-mono">{pubkey.agent}</span>.
+                  </>
+                )}
               </li>
               <li>
-                Makes <span className="font-mono">{owner}</span> the owner of both: the account that can change or remove
-                them and freeze the agent{anyLocked || (approvalSettings.locked && approvalSettings.require) ? ' — changes and removal wait for the approvers’ quorum' : ''}.
+                Makes <span className="font-mono">{owner}</span> the owner of {sendingPolicies.length === 1 ? 'it' : 'both'}: the account that can change or
+                remove {sendingPolicies.length === 1 ? 'it' : 'them'} and freeze the agent{anyLocked || (approvalSettings.locked && approvalSettings.require) ? ' — changes and removal wait for the approvers’ quorum' : ''}.
               </li>
               <li>
                 The stored text is ciphertext anyone can see and only the enclave can open. A holder of one of the
                 agent&apos;s API keys reads the policies through the API.
               </li>
-              <li>Both actions run in one receipt: both policies are stored, or neither is.</li>
+              {sendingPolicies.length > 1 ? (
+                <li>Both actions run in one receipt: both policies are stored, or neither is.</li>
+              ) : (
+                <li>One action: the other policy stays as it is on chain.</li>
+              )}
               <li>The storage deposits are returned when the policies are removed.</li>
               <li>
                 To undo: store other policies here, or remove them on{' '}

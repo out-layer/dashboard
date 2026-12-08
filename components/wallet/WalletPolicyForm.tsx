@@ -685,7 +685,7 @@ export function WalletPolicyForm({
                   className={FIELD}
                 />
                 {policyForm.raw_sign_chains.split(',').some((c) => c.trim().toLowerCase() === 'near') && (
-                  <p className="flex items-start gap-1.5 text-xs text-warning-text">
+                  <p className="flex items-start gap-1.5 text-xs text-warning">
                     <WarningIcon />
                     With near listed, a raw signature is any NEAR transaction of this wallet.
                   </p>
@@ -716,7 +716,7 @@ export function WalletPolicyForm({
                   </>
                 }
               >
-                <p className="flex items-start gap-1.5 text-xs text-warning-text">
+                <p className="flex items-start gap-1.5 text-xs text-warning">
                   <WarningIcon />
                   A key added this way outlives every later change to this policy.
                 </p>

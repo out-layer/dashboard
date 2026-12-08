@@ -20,6 +20,7 @@ import {
   PolicyLockDisagreement,
   parsePolicyResponse,
   protectedAgentPolicy,
+  protectedDailyWords,
   summarizePolicy,
   withAddresses,
   addressProblem,
@@ -37,6 +38,7 @@ import {
   type PreparePolicyResult,
 } from '@/lib/wallet-policy';
 import { getVaultNetworkConfig } from '@/lib/vault';
+import { fundLink } from '@/lib/fund-link';
 import { useApiKeyHash } from '@/hooks/useApiKeyHash';
 import { usePolicyForm } from '@/hooks/usePolicyForm';
 import { PageHeader } from '@/components/ui/page-header';
@@ -342,8 +344,8 @@ function AgentPolicy({
       if (kind === 'custom') return DEFAULT_POLICY;
       // The catalog is 1Click's, which lists mainnet assets: on testnet its USDC
       // is no token of this network, and the protected start opens NEAR alone.
-      const usdc = network === 'mainnet' ? (catalog ?? []).find((t) => t.symbol === 'USDC' && t.chain.split(', ').includes('near')) : undefined;
-      return protectedAgentPolicy({ ownerAccount: owner, walletAccount: address, tokens: usdc ? [usdc.key] : [] });
+      const usdc = network === 'mainnet' ? (catalog ?? []).find((t) => t.symbol === 'USDC' && t.chain.split(', ').includes('near')) ?? null : null;
+      return protectedAgentPolicy({ ownerAccount: owner, walletAccount: address, usdc });
     },
     [owner, network],
   );
@@ -810,7 +812,7 @@ function AgentPolicy({
               </ul>
             )}
             <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-              <Link href={`/wallet/fund?to=${encodeURIComponent(walletInfo.address)}`} className="text-accent-text hover:underline">
+              <Link href={fundLink({ to: walletInfo.address, network })} className="text-accent-text hover:underline">
                 Fund the wallet
               </Link>
               <button type="button" onClick={() => setStored(false)} className="text-accent-text hover:underline">
@@ -991,7 +993,7 @@ function AgentPolicy({
           value={start}
           onChoose={chooseStart}
           about={{
-            protected: 'The form below is filled in for you: the agent pays only you and the addresses you add. Change anything you like.',
+            protected: `The form below is filled in for you: the agent pays only you and the addresses you add, up to ${protectedDailyWords(network === 'mainnet')}. Change anything you like.`,
             custom: 'The form below starts empty: nothing is restricted until you add the rules yourself.',
           }}
           className="mb-6"

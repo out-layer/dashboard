@@ -271,20 +271,22 @@ test('a policy is written when its text stores something other than the policy o
 
 // ── The contract's protected start ───────────────────────────────────────────
 
-test("the wallet contract's protected start pays only the owner and the working account, in limited tokens, with nothing exempt", () => {
+test("the wallet contract's protected start pays only the owner and the working account, 1 NEAR and 10 USDC a day, with nothing exempt", () => {
   const USDC = 'nep141:usdc.near';
-  const form = protectedContractPolicy({ ownerAccount: 'alice.near', workingAccount: 'hot.near', tokens: [USDC] });
+  const form = protectedContractPolicy({ ownerAccount: 'alice.near', workingAccount: 'hot.near', usdc: { key: USDC, decimals: 6 } });
   assert.equal(form.address_mode, 'whitelist');
   assert.equal(form.addresses, 'alice.near, hot.near');
   assert.equal(form.transaction_types, 'transfer,intents_withdraw,intents_transfer');
   assert.equal(form.cross_chain_withdraw_enabled, false);
   assert.equal(form.only_limited_tokens, true);
-  assert.deepEqual(form.token_limits, [{ token: USDC, per_transaction: '', hourly: '', daily: '', monthly: '' }]);
+  assert.equal(form.daily_limit, '1');
+  assert.deepEqual(form.token_limits, [{ token: USDC, per_transaction: '', hourly: '', daily: '10000000', monthly: '' }]);
   assert.equal(form.exempt_addresses, '');
   const built = buildPolicyRules(form);
   assert.deepEqual(built.rules.addresses, { mode: 'whitelist', list: ['alice.near', 'hot.near'] });
   assert.deepEqual(built.rules.transaction_types, ['transfer', 'intents_withdraw', 'intents_transfer']);
   assert.deepEqual(built.rules.allowed_tokens, ['native', USDC]);
+  assert.deepEqual(built.rules.limits, { daily: { native: '1000000000000000000000000', [USDC]: '10000000' } });
   assert.equal('recipients' in built.rules, false);
   assert.equal(built.capabilities.cross_chain_withdraw, undefined);
   for (const capability of ['swap', 'payment_check', 'limit_order', 'confidential', 'raw_sign', 'intents_call']) {
@@ -295,6 +297,8 @@ test("the wallet contract's protected start pays only the owner and the working 
   assert.equal(agent.addresses, 'alice.near, 0scold, hot.near');
   assert.equal(agent.exempt_addresses, '0scold');
   assert.equal(agent.cross_chain_withdraw_enabled, true);
+  assert.equal(agent.daily_limit, '1', 'the working account starts at 1 NEAR a day as well');
+  assert.deepEqual(agent.token_limits, [], 'no USDC row without USDC in the catalog');
 });
 
 // ── One approval section, written into both ──────────────────────────────────

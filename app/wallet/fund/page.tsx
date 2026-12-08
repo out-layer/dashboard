@@ -6,32 +6,16 @@ import { useNearWallet } from '@/contexts/NearWalletContext';
 import WalletConnectionModal from '@/components/WalletConnectionModal';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
-import { Banner, Section, Working } from '@/components/wallet/OwnerPageParts';
+import { Banner, FIELD, Section, Working } from '@/components/wallet/OwnerPageParts';
 import { actionCreators } from '@near-js/transactions';
 import { getTransactionUrl } from '@/lib/explorer';
 import { needsStorageRegistration } from '@/lib/near-rpc';
+import { fundAmountUnits, fundLinkNetwork } from '@/lib/fund-link';
 
 interface TokenMeta {
   symbol: string;
   decimals: number;
   icon: string | null;
-}
-
-/** Convert human-readable amount to yoctoNEAR string */
-function nearToYocto(amount: string): string {
-  const parsed = parseFloat(amount);
-  if (isNaN(parsed) || parsed <= 0) throw new Error('Invalid amount');
-  const yocto = BigInt(Math.round(parsed * 1e6)) * BigInt(1e18);
-  return yocto.toString();
-}
-
-/** Convert human-readable amount to FT minimal units using decimals */
-function toMinimalUnits(amount: string, decimals: number): string {
-  const parts = amount.split('.');
-  const whole = parts[0] || '0';
-  const frac = (parts[1] || '').padEnd(decimals, '0').slice(0, decimals);
-  const result = BigInt(whole) * BigInt(10 ** decimals) + BigInt(frac);
-  return result.toString();
 }
 
 /** Format yoctoNEAR to human-readable */
@@ -68,12 +52,49 @@ export default function FundPage() {
   );
 }
 
+/**
+ * A link that names its network is served only on that network: an account
+ * id can exist on both, and a transfer on the other one pays someone else.
+ */
 function FundContent() {
+  const searchParams = useSearchParams();
+  const { network, isConnected, switchNetwork } = useNearWallet();
+  const linkNetwork = fundLinkNetwork(searchParams.get('network'));
+
+  if (linkNetwork === 'invalid') {
+    return (
+      <Banner tone="error">
+        <p className="font-semibold">This link names no network</p>
+        <p className="mt-1">
+          Its <code className="rounded bg-destructive/15 px-1">network</code> is neither <code className="rounded bg-destructive/15 px-1">mainnet</code>{' '}
+          nor <code className="rounded bg-destructive/15 px-1">testnet</code>. Nothing is sent from it; ask for a new link.
+        </p>
+      </Banner>
+    );
+  }
+  if (linkNetwork && linkNetwork !== network) {
+    return (
+      <Section
+        title={`This link is for ${linkNetwork}`}
+        about={`The page is on ${network}. Nothing is sent from here on ${network}: the same account name there may belong to someone else.`}
+      >
+        <p className="text-sm text-muted-foreground">
+          Switches the page to {linkNetwork}.{isConnected ? ` Your wallet disconnects; you connect it again on ${linkNetwork}.` : ''}
+        </p>
+        <Button onClick={() => switchNetwork(linkNetwork)}>Switch to {linkNetwork}</Button>
+      </Section>
+    );
+  }
+  return <FundForm />;
+}
+
+function FundForm() {
   const searchParams = useSearchParams();
   const { accountId, isConnected, signAndSendTransaction, viewMethod, rpcUrl, network } = useNearWallet();
 
   const to = searchParams.get('to');
-  const amount = searchParams.get('amount');
+  /** The link's amount; without one the owner types it. */
+  const linkAmount = searchParams.get('amount') || null;
   const tokenParam = searchParams.get('token') || 'near';
   const msg = searchParams.get('msg');
   const destParam = searchParams.get('dest'); // "intents" = deposit to intents balance
@@ -96,26 +117,25 @@ function FundContent() {
   const [copied, setCopied] = useState(false);
   // Intents deposit toggle — for FT tokens, or native NEAR with a deposit helper contract
   const [depositToIntents, setDepositToIntents] = useState(destParam === 'intents');
+  const [typedAmount, setTypedAmount] = useState('');
 
   // Validate params
-  if (!to || !amount) {
+  if (!to) {
     return (
       <Banner tone="error">
-        <p className="font-semibold">Invalid Fund Link</p>
+        <p className="font-semibold">Invalid fund link</p>
         <p className="mt-1">
-          Missing required parameters. The link should include <code className="rounded bg-destructive/15 px-1">to</code> and{' '}
-          <code className="rounded bg-destructive/15 px-1">amount</code>.
+          The link names no recipient: it should include <code className="rounded bg-destructive/15 px-1">to</code>.
         </p>
       </Banner>
     );
   }
 
-  const parsedAmount = parseFloat(amount);
-  if (isNaN(parsedAmount) || parsedAmount <= 0) {
+  if (linkAmount !== null && fundAmountUnits(linkAmount, 24) === null) {
     return (
       <Banner tone="error">
-        <p className="font-semibold">Invalid Amount</p>
-        <p className="mt-1">Amount must be a positive number.</p>
+        <p className="font-semibold">Invalid amount</p>
+        <p className="mt-1">The link&apos;s amount must be a positive number.</p>
       </Banner>
     );
   }
@@ -193,25 +213,23 @@ function FundContent() {
   const symbol = tokenMeta?.symbol || (isNative ? 'NEAR' : tokenParam);
   const decimals = tokenMeta?.decimals ?? (isNative ? 24 : 0);
 
+  // The amount sent: the link's, or the one typed; in minimal units, exactly,
+  // once the token's decimals are known.
+  const amount = linkAmount ?? typedAmount.trim();
+  const units = tokenMeta && amount ? fundAmountUnits(amount, decimals) : null;
+  const amountProblem = tokenMeta && amount && units === null
+    ? `A positive number of ${symbol} with at most ${decimals} decimal place${decimals === 1 ? '' : 's'}.`
+    : null;
+
   // Check if user has enough balance
   const hasEnough = (() => {
-    if (!userBalance || !decimals) return false;
-    if (isNative) {
-      try {
-        const required = BigInt(nearToYocto(amount));
-        const reserve = BigInt('50000000000000000000000'); // 0.05 NEAR reserve
-        return BigInt(userBalance) >= required + reserve;
-      } catch { return false; }
-    } else {
-      try {
-        const required = BigInt(toMinimalUnits(amount, decimals));
-        return BigInt(userBalance) >= required;
-      } catch { return false; }
-    }
+    if (!userBalance || units === null) return false;
+    const reserve = isNative ? BigInt('50000000000000000000000') : BigInt(0); // 0.05 NEAR reserve
+    return BigInt(userBalance) >= BigInt(units) + reserve;
   })();
 
   const handleSend = async () => {
-    if (!to || !amount) return;
+    if (!to || units === null) return;
     setSending(true);
     setError(null);
 
@@ -228,19 +246,18 @@ function FundContent() {
               viaMethod,
               parsedArgs,
               gasTGas,
-              BigInt(nearToYocto(amount)),
+              BigInt(units),
             ),
           ],
         });
       } else if (isNative) {
         // Direct NEAR transfer
-        const yoctoAmount = nearToYocto(amount);
         result = await signAndSendTransaction({
           receiverId: to,
-          actions: [actionCreators.transfer(BigInt(yoctoAmount))],
+          actions: [actionCreators.transfer(BigInt(units))],
         });
       } else {
-        const minimalUnits = toMinimalUnits(amount, decimals);
+        const minimalUnits = units;
         const actions = [];
 
         if (depositToIntents) {
@@ -360,10 +377,37 @@ function FundContent() {
               </svg>
             )}
           </div>
-          <p>
-            <span className="text-xl font-bold tracking-tight tabular-nums">{amount}</span>
-            <span className="ml-2 text-xl text-muted-foreground">{symbol}</span>
-          </p>
+          {linkAmount !== null ? (
+            <p>
+              <span className="text-xl font-bold tracking-tight tabular-nums">{linkAmount}</span>
+              <span className="ml-2 text-xl text-muted-foreground">{symbol}</span>
+            </p>
+          ) : (
+            <div className="min-w-0 flex-1">
+              <label htmlFor="fund-amount" className="mb-1 block text-sm font-medium">
+                Amount, in {symbol}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="fund-amount"
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  value={typedAmount}
+                  onChange={(e) => setTypedAmount(e.target.value)}
+                  placeholder="0.0"
+                  aria-invalid={!!amountProblem}
+                  className={`${FIELD} w-full tabular-nums ${amountProblem ? 'border-destructive' : ''}`}
+                />
+                <span className="text-sm text-muted-foreground">{symbol}</span>
+              </div>
+              {amountProblem ? (
+                <p className="mt-1 text-xs text-destructive-text">{amountProblem}</p>
+              ) : (
+                <p className="mt-1 text-xs text-faint-foreground">The link names no amount: type what to send.</p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Agent message */}
@@ -419,26 +463,27 @@ function FundContent() {
         <div>
           <p className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-faint-foreground">Transaction details</p>
           <div className="space-y-1.5 rounded-lg bg-card-muted p-3 font-mono text-xs text-muted-foreground">
+            <div><span className="text-faint-foreground">Network:</span> {network}</div>
             {depositNearViaContract ? (
               <>
                 <div><span className="text-faint-foreground">Contract:</span> {viaContract}</div>
                 <div><span className="text-faint-foreground">Method:</span> {viaMethod}</div>
                 {viaArgs && <div className="break-all"><span className="text-faint-foreground">Args:</span> {viaArgs}</div>}
-                <div><span className="text-faint-foreground">Deposit:</span> {amount} NEAR</div>
+                <div><span className="text-faint-foreground">Deposit:</span> {amount || '—'} NEAR</div>
                 <div><span className="text-faint-foreground">Gas:</span> {gasParam || '30'} TGas</div>
               </>
             ) : isNative ? (
               <>
                 <div><span className="text-faint-foreground">Action:</span> Transfer</div>
                 <div><span className="text-faint-foreground">To:</span> {truncateAccount(to)}</div>
-                <div><span className="text-faint-foreground">Amount:</span> {amount} NEAR</div>
+                <div><span className="text-faint-foreground">Amount:</span> {amount || '—'} NEAR</div>
               </>
             ) : depositToIntents ? (
               <>
                 <div><span className="text-faint-foreground">Contract:</span> {tokenParam}</div>
                 <div><span className="text-faint-foreground">Method:</span> ft_transfer_call</div>
                 <div><span className="text-faint-foreground">Receiver:</span> intents.near</div>
-                <div><span className="text-faint-foreground">Amount:</span> {amount} {symbol}</div>
+                <div><span className="text-faint-foreground">Amount:</span> {amount || '—'} {symbol}</div>
                 <div><span className="text-faint-foreground">Msg:</span> {truncateAccount(to)}</div>
               </>
             ) : (
@@ -446,7 +491,7 @@ function FundContent() {
                 <div><span className="text-faint-foreground">Contract:</span> {tokenParam}</div>
                 <div><span className="text-faint-foreground">Method:</span> ft_transfer</div>
                 <div><span className="text-faint-foreground">To:</span> {truncateAccount(to)}</div>
-                <div><span className="text-faint-foreground">Amount:</span> {amount} {symbol}</div>
+                <div><span className="text-faint-foreground">Amount:</span> {amount || '—'} {symbol}</div>
               </>
             )}
           </div>
@@ -467,14 +512,14 @@ function FundContent() {
         ) : (
           <div>
             {/* Balance info */}
-            {userBalance !== null && (
+            {userBalance !== null && tokenMeta && (
               <div className="mb-3 text-sm text-muted-foreground">
                 Your balance: <span className="font-mono font-medium text-foreground">
                   {isNative
                     ? `${formatYocto(userBalance)} NEAR`
                     : `${formatFtAmount(userBalance, decimals)} ${symbol}`}
                 </span>
-                {!hasEnough && (
+                {units !== null && !hasEnough && (
                   <span className="ml-2 text-destructive-text">
                     (insufficient{isNative ? ' — keep ~0.05 NEAR for fees' : ''})
                   </span>
@@ -483,14 +528,20 @@ function FundContent() {
             )}
 
             <p className="mb-3 text-sm text-muted-foreground">
-              {depositNearViaContract
+              {units === null
+                ? linkAmount === null
+                  ? 'Type the amount above. Nothing opens your wallet until you click.'
+                  : amountProblem
+                    ? `The link's amount cannot be sent. ${amountProblem}`
+                    : `Reading ${symbol}…`
+                : depositNearViaContract
                 ? `Your wallet sends ${amount} NEAR via ${viaContract}.`
                 : depositToIntents
                   ? `Your wallet deposits ${amount} ${symbol} to the Intents balance of ${truncateAccount(to)}.`
                   : `Your wallet sends ${amount} ${symbol} to ${truncateAccount(to)}.`}
             </p>
 
-            <Button onClick={handleSend} disabled={sending || !hasEnough || !tokenMeta || !!viaError}>
+            <Button onClick={handleSend} disabled={sending || units === null || !hasEnough || !tokenMeta || !!viaError}>
               {sending ? (
                 <>
                   <LoadingSpinner />

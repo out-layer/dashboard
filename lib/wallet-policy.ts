@@ -1252,60 +1252,82 @@ export function sameAddress(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
+/** The daily NEAR limit of a protected start, in NEAR, as the form holds it. */
+export const PROTECTED_DAILY_NEAR = '1';
+/** The daily USDC limit of a protected start, in USDC; the row holds it in minimal units. */
+export const PROTECTED_DAILY_USDC = '10';
+
+/** The daily limits of a protected start in words: "1 NEAR and 10 USDC a day". */
+export function protectedDailyWords(withUsdc: boolean): string {
+  return `${PROTECTED_DAILY_NEAR} NEAR${withUsdc ? ` and ${PROTECTED_DAILY_USDC} USDC` : ''} a day`;
+}
+
+/** USDC on NEAR, when the network's catalog has it: the protected start opens a row for it. */
+export interface ProtectedUsdc {
+  /** The policy key, `nep141:<contract>`. */
+  key: string;
+  decimals: number;
+}
+
 /**
  * The policy a new agent wallet starts from: money leaves only to the listed
  * addresses — the owner's account, the wallet's own, where a withdrawal with
  * no recipient lands, and an agent's wallet contract, where money returns
  * outside the limits — as a transfer or a withdrawal, on NEAR or to
  * another chain. No contract call, so a contract listed by mistake opens
- * nothing; every other capability off; only tokens with a limit row move.
+ * nothing; every other capability off; only NEAR and USDC move, 1 NEAR and
+ * 10 USDC a day, amounts the owner may change before storing.
  */
 export function protectedAgentPolicy(params: {
   ownerAccount: string;
   walletAccount: string;
-  /** Tokens to open a limit row for (the amounts are the owner's to type). */
-  tokens?: string[];
+  /** USDC on NEAR: a limit row of PROTECTED_DAILY_USDC a day. */
+  usdc?: ProtectedUsdc | null;
   /** The wallet contract of an agent with on-chain custody: listed, and what
    *  returns to it is outside the limits. */
   walletContract?: string | null;
 }): PolicyForm {
-  const { ownerAccount, walletAccount, tokens = [], walletContract } = params;
-  return protectedStart({ addresses: [ownerAccount, walletContract, walletAccount], tokens, crossChain: true, exempt: walletContract ?? '' });
+  const { ownerAccount, walletAccount, usdc = null, walletContract } = params;
+  return protectedStart({ addresses: [ownerAccount, walletContract, walletAccount], usdc, crossChain: true, exempt: walletContract ?? '' });
 }
 
 /**
  * The policy a wallet contract starts from: what OutLayer co-signs from the
  * contract goes only to the owner's account and the agent's working account,
  * as a transfer, an intents withdrawal or an intents transfer on NEAR. No
- * other chain, no contract call, no capability; only tokens with a limit row
- * move, and nothing is outside the limits — the limits are what may leave the
- * contract.
+ * other chain, no contract call, no capability; only NEAR and USDC move, 1
+ * NEAR and 10 USDC a day, and nothing is outside the limits — the limits are
+ * what may leave the contract.
  */
 export function protectedContractPolicy(params: {
   ownerAccount: string;
   /** The agent's working account: the wallet's own NEAR account, which OutLayer signs for alone. */
   workingAccount: string;
-  /** Tokens to open a limit row for (the amounts are the owner's to type). */
-  tokens?: string[];
+  /** USDC on NEAR: a limit row of PROTECTED_DAILY_USDC a day. */
+  usdc?: ProtectedUsdc | null;
 }): PolicyForm {
-  const { ownerAccount, workingAccount, tokens = [] } = params;
-  return protectedStart({ addresses: [ownerAccount, workingAccount], tokens, crossChain: false, exempt: '' });
+  const { ownerAccount, workingAccount, usdc = null } = params;
+  return protectedStart({ addresses: [ownerAccount, workingAccount], usdc, crossChain: false, exempt: '' });
 }
 
 /**
  * A protected start: money leaves only to `addresses`, as a transfer, an
  * intents withdrawal or an intents transfer — to another chain when
- * `crossChain` — in the tokens with a limit row; `exempt` is outside the limits.
+ * `crossChain` — in NEAR and, when given, USDC, each with a daily limit;
+ * `exempt` is outside the limits.
  */
-function protectedStart(params: { addresses: Array<string | null | undefined>; tokens: string[]; crossChain: boolean; exempt: string }): PolicyForm {
+function protectedStart(params: { addresses: Array<string | null | undefined>; usdc: ProtectedUsdc | null; crossChain: boolean; exempt: string }): PolicyForm {
+  const { usdc } = params;
+  const usdcDaily = usdc ? unitsFromDecimal(PROTECTED_DAILY_USDC, usdc.decimals) : null;
   return {
     ...DEFAULT_POLICY,
+    daily_limit: PROTECTED_DAILY_NEAR,
     address_mode: 'whitelist',
     addresses: params.addresses.filter(Boolean).join(', '),
     transaction_types: 'transfer,intents_withdraw,intents_transfer',
     cross_chain_withdraw_enabled: params.crossChain,
     only_limited_tokens: true,
-    token_limits: params.tokens.map((token) => ({ token, per_transaction: '', hourly: '', daily: '', monthly: '' })),
+    token_limits: usdc && usdcDaily ? [{ token: usdc.key, per_transaction: '', hourly: '', daily: usdcDaily, monthly: '' }] : [],
     exempt_addresses: params.exempt,
   };
 }

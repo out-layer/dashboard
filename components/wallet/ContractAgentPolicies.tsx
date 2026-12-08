@@ -30,6 +30,7 @@ import {
   preparedWriteIsFresh,
   protectedAgentPolicy,
   protectedContractPolicy,
+  protectedDailyWords,
   readChainPolicy,
   readVerifiedPolicy,
   sameApprovers,
@@ -45,6 +46,7 @@ import {
   type PreparedPolicyWrite,
   type WalletCredential,
 } from '@/lib/wallet-policy';
+import { fundLink } from '@/lib/fund-link';
 import { PageHeader } from '@/components/ui/page-header';
 import { Badge } from '@/components/ui/badge';
 import { AgentChip } from '@/components/ui/agent-chip';
@@ -242,11 +244,10 @@ export function ContractAgentPolicies({
       if (kind === 'custom') return DEFAULT_POLICY;
       // The catalog is 1Click's, which lists mainnet assets: on testnet the
       // protected start opens NEAR alone.
-      const usdc = network === 'mainnet' ? (tokens ?? []).find((t) => t.symbol === 'USDC' && t.chain.split(', ').includes('near')) : undefined;
-      const limited = usdc ? [usdc.key] : [];
+      const usdc = network === 'mainnet' ? (tokens ?? []).find((t) => t.symbol === 'USDC' && t.chain.split(', ').includes('near')) ?? null : null;
       return policyOf === 'wallet_contract'
-        ? protectedContractPolicy({ ownerAccount: owner, workingAccount: wallet.address, tokens: limited })
-        : protectedAgentPolicy({ ownerAccount: owner, walletAccount: wallet.address, tokens: limited, walletContract: wallet.contract });
+        ? protectedContractPolicy({ ownerAccount: owner, workingAccount: wallet.address, usdc })
+        : protectedAgentPolicy({ ownerAccount: owner, walletAccount: wallet.address, usdc, walletContract: wallet.contract });
     },
     [owner, network, tokens, wallet.address, wallet.contract],
   );
@@ -709,7 +710,7 @@ export function ContractAgentPolicies({
               </div>
             ))}
             <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-              <Link href={`/wallet/fund?to=${encodeURIComponent(wallet.contract)}`} className="text-accent-text hover:underline">
+              <Link href={fundLink({ to: wallet.contract, network })} className="text-accent-text hover:underline">
                 Fund the wallet contract
               </Link>
               <button type="button" onClick={() => setStored(false)} className="text-accent-text hover:underline">
@@ -922,7 +923,7 @@ export function ContractAgentPolicies({
               onChoose={chooseStart}
               about={{
                 protected:
-                  'Filled in for you: the wallet contract pays only you and the working account; the working account pays only you, the contract and the addresses you add. Change anything you like.',
+                  `Filled in for you: the wallet contract pays only you and the working account; the working account pays only you, the contract and the addresses you add; each up to ${protectedDailyWords(network === 'mainnet')}. Change anything you like.`,
                 custom: 'Starts empty: nothing is restricted until you add the rules yourself.',
               }}
             />

@@ -503,6 +503,10 @@ if (state.status === 'pending_approval') {
             give a limit. The wallet contract is exempt: money the agent returns to it is outside the working account&rsquo;s limits,
             and still held to its token list.
           </li>
+          <li>
+            <strong>Both start with a daily limit</strong> of 1 NEAR and, on mainnet, 10 USDC: the amounts are in the form, and you
+            change them before you store the policies.
+          </li>
         </ul>
         <ul className="list-disc list-inside text-foreground space-y-2">
           <li>

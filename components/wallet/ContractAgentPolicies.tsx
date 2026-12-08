@@ -996,7 +996,7 @@ export function ContractAgentPolicies({
           </section>
         </div>
 
-        <aside className="rounded-lg border border-border bg-card p-4 xl:sticky xl:top-[4.5rem] xl:max-h-[calc(100vh-5.5rem)] xl:overflow-y-auto">
+        <aside className="min-w-0 rounded-lg border border-border bg-card p-4 [overflow-wrap:anywhere] xl:sticky xl:top-[4.5rem] xl:max-h-[calc(100vh-5.5rem)] xl:overflow-y-auto">
           <h2 className="text-sm font-semibold text-foreground">With these policies, OutLayer signs</h2>
           {policyFrozen && (
             <p className="mt-2 text-sm font-medium text-info">Frozen by these policies: the agent starts no operation while it holds.</p>

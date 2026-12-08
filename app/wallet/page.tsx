@@ -1073,7 +1073,7 @@ function AgentPolicy({
         />
         </div>
 
-        <aside className="rounded-lg border border-border bg-card p-4 xl:sticky xl:top-[4.5rem] xl:max-h-[calc(100vh-5.5rem)] xl:overflow-y-auto">
+        <aside className="min-w-0 rounded-lg border border-border bg-card p-4 [overflow-wrap:anywhere] xl:sticky xl:top-[4.5rem] xl:max-h-[calc(100vh-5.5rem)] xl:overflow-y-auto">
           <h2 className="text-sm font-semibold text-foreground">With this policy, the key</h2>
           {jsonEdited ? (
             <p className="mt-2 text-xs text-muted-foreground">

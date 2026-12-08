@@ -1,5 +1,7 @@
 'use client';
 
+import { HashChip } from '@/components/ui/hash-chip';
+
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { PageHeader } from '@/components/ui/page-header';
@@ -154,10 +156,28 @@ export function StartPicker({
  * second look. `headed` gives each list its heading; without, the lines
  * follow one another, the refusals marked "Not:".
  */
+/**
+ * A long account in a line of a policy in words: a 64-hex implicit account, a
+ * `0s…` wallet contract, an EVM address, or a base58 key. Shown as a copyable
+ * chip, so a narrow column wraps the sentence instead of scrolling sideways.
+ */
+const LONG_ACCOUNT = /\b([0-9a-f]{64}|0s[0-9a-f]{40}|0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})\b/g;
+
+/** A line of a policy in words, its long accounts as chips. */
+export function PolicyLine({ text }: { text: string }) {
+  const parts = text.split(LONG_ACCOUNT);
+  if (parts.length === 1) return <>{text}</>;
+  return (
+    <>
+      {parts.map((part, i) => (i % 2 === 1 ? <HashChip key={i} value={part} className="align-baseline" /> : part))}
+    </>
+  );
+}
+
 export function PolicySummaryList({ summary, headed = false }: { summary: PolicySummary; headed?: boolean }) {
   const can = (
     <ul className="mt-1 space-y-1 text-sm text-foreground">
-      {summary.can.length > 0 ? summary.can.map((line) => <li key={line}>{line}</li>) : <li className="text-muted-foreground">Nothing.</li>}
+      {summary.can.length > 0 ? summary.can.map((line) => <li key={line}><PolicyLine text={line} /></li>) : <li className="text-muted-foreground">Nothing.</li>}
     </ul>
   );
   if (!headed) {
@@ -166,12 +186,12 @@ export function PolicySummaryList({ summary, headed = false }: { summary: Policy
         {can}
         {summary.cannot.length > 0 && (
           <ul className="mt-2 space-y-1 text-xs text-muted-foreground">
-            {summary.cannot.map((line) => <li key={line}>Not: {line}</li>)}
+            {summary.cannot.map((line) => <li key={line}>Not: <PolicyLine text={line} /></li>)}
           </ul>
         )}
         {summary.cautions.length > 0 && (
           <ul className="mt-2 space-y-1 text-xs text-warning">
-            {summary.cautions.map((line) => <li key={line}>{line}</li>)}
+            {summary.cautions.map((line) => <li key={line}><PolicyLine text={line} /></li>)}
           </ul>
         )}
       </>
@@ -183,7 +203,7 @@ export function PolicySummaryList({ summary, headed = false }: { summary: Policy
       {can}
       <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-faint-foreground">Cannot</p>
       <ul className="mt-1 space-y-1 text-sm text-muted-foreground">
-        {summary.cannot.map((line) => <li key={line}>{line}</li>)}
+        {summary.cannot.map((line) => <li key={line}><PolicyLine text={line} /></li>)}
       </ul>
       {summary.cautions.length > 0 && (
         <>
@@ -192,7 +212,7 @@ export function PolicySummaryList({ summary, headed = false }: { summary: Policy
             Worth a second look
           </p>
           <ul className="mt-1 space-y-1 text-xs text-foreground">
-            {summary.cautions.map((line) => <li key={line}>{line}</li>)}
+            {summary.cautions.map((line) => <li key={line}><PolicyLine text={line} /></li>)}
           </ul>
         </>
       )}

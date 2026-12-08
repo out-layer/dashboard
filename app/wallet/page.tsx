@@ -59,6 +59,7 @@ import {
   InertCapabilities,
   PendingChange,
   PolicyLoading,
+  PolicyLine,
   PolicySummaryList,
   SponsorNote,
   StartPicker,
@@ -801,7 +802,7 @@ function AgentPolicy({
               You, <span className="font-mono">{owner}</span>, are its owner.
             </p>
             <ul className="mt-3 space-y-1 text-sm text-foreground">
-              {summary.can.map((line) => <li key={line}>{line}</li>)}
+              {summary.can.map((line) => <li key={line}><PolicyLine text={line} /></li>)}
             </ul>
             {summary.cautions.length > 0 && (
               <ul className="mt-2 space-y-1 text-xs text-muted-foreground">

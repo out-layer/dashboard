@@ -15,6 +15,13 @@ export type OwnerWallet = {
   wallet_contract: string | null;
   /** Whether OutLayer holds a policy for it; the chain is the authority. */
   policy: boolean;
+  /**
+   * The key the wallet contract's policy is stored under in the policy
+   * contract (`ed25519:<hex>`), for a wallet that has a wallet contract.
+   */
+  contract_policy_pubkey: string | null;
+  /** Whether OutLayer holds a policy for its wallet contract, `null` for a wallet with none; the chain is the authority. */
+  contract_policy: boolean | null;
 };
 
 export type OwnerWallets = { account: string; generation: number | null; wallets: OwnerWallet[] };

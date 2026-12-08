@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { untilShown } from '../lib/payment-key-landing.ts';
-import { holdsWrite, notStoredReason, prepareApprovedPolicy, readChainPolicy, storePreparedPolicy } from '../lib/wallet-policy.ts';
+import { holdsWrite, notStoredReason, prepareApprovedPolicy, readChainPolicy, storePreparedPolicies } from '../lib/wallet-policy.ts';
 import { saveWalletKey, walletsSavedForKey } from '../lib/wallet-keys.ts';
 
 const COORDINATOR = 'https://api.test';
@@ -44,20 +44,34 @@ function api(answers = {}) {
   return { asked, fetch };
 }
 
+/** One write of the wallet's policy, the chain's reads after it answered at once. */
+const storeOne = (prepared, signAndSendTransaction) =>
+  storePreparedPolicies({
+    coordinatorUrl: COORDINATOR,
+    walletId: 'wallet-1',
+    contractId: 'outlayer.testnet',
+    writes: [{ policyOf: 'agent', depositYocto: '7', ...prepared }],
+    signAndSendTransaction,
+    owner: 'alice.testnet',
+    viewMethod: async () => null,
+    current: () => true,
+    wait: async () => ({ kind: 'left' }),
+  });
+
 const store = (outcome) => {
   const sent = [];
   const signAndSendTransaction = async (tx) => {
     sent.push(tx);
     return outcome;
   };
-  return { sent, run: () => storePreparedPolicy({ coordinatorUrl: COORDINATOR, walletId: 'wallet-1', contractId: 'outlayer.testnet', prepared: { write, depositYocto: '7' }, signAndSendTransaction }) };
+  return { sent, run: () => storeOne({ write }, signAndSendTransaction) };
 };
 
 test('a transaction that comes back with a failure is a policy that was not stored', async () => {
   for (const failure of [{ ActionError: { index: 0, kind: { FunctionCallError: { ExecutionError: 'Smart contract panicked: Policy version must increase' } } } }, 'Exceeded the prepaid gas']) {
     const { asked, fetch } = api();
     const { sent, run } = store({ status: { Failure: failure }, transaction: { hash: 'h' } });
-    await assert.rejects(withFetch(fetch, run), /The transaction failed, and the policy was not stored: .*(Policy version must increase|Exceeded the prepaid gas)/);
+    await assert.rejects(withFetch(fetch, run), /The transaction failed, and no policy was stored: .*(Policy version must increase|Exceeded the prepaid gas)/);
     assert.equal(sent.length, 1);
     assert.deepEqual(asked, [], 'the coordinator was told to re-read a policy that was not stored');
   }
@@ -74,7 +88,7 @@ test('the transaction carries the signed unfreeze, as the contract rebuilds the 
       return { status: { SuccessValue: '' } };
     };
     await withFetch(api().fetch, () =>
-      storePreparedPolicy({ coordinatorUrl: COORDINATOR, walletId: 'wallet-1', contractId: 'outlayer.testnet', prepared: { write: { ...write, unfreeze }, depositYocto: '7' }, signAndSendTransaction }),
+      storeOne({ write: { ...write, unfreeze } }, signAndSendTransaction),
     );
     const args = JSON.parse(new TextDecoder().decode(sent[0].actions[0].functionCall.args));
     assert.equal(args.unfreeze, unfreeze);
@@ -185,8 +199,9 @@ test('the key is kept and shown for the agent only once the chain holds the poli
     return i;
   };
   assert.equal([...handleStore.matchAll(/saveWalletKey\(/g)].length, 1, 'the key is saved more than once');
-  assert.ok(at('await storePreparedPolicy({') < at('await untilShown({'), 'the chain is read before the transaction');
-  assert.ok(at('shows: (onChain) => holdsWrite(onChain, write.write),') > 0);
+  // the chain is read after the transaction, inside storePreparedPolicies
+  assert.ok(at('landed = await storePreparedPolicies({') < at('wait: untilShown,'));
+  assert.ok(at('writes: [write],') > 0);
   const notShown = at("if (landed.kind !== 'shown') {");
   for (const after of ['saveWalletKey(', 'setStored(true)', 'setExistingPolicy(true)']) {
     assert.ok(notShown < at(after), `${after} comes before the check`);
@@ -194,7 +209,7 @@ test('the key is kept and shown for the agent only once the chain holds the poli
   const unseen = body(handleStore, "if (landed.kind !== 'shown') {", 'return;');
   // sent with no failure: it may still land, so it is not called "not stored",
   // the prepared write stays and a key this write adds stays on screen
-  assert.ok(unseen.includes('The transaction was sent, but the chain does not show this policy yet: ${notStoredReason(landed)}'));
+  assert.ok(unseen.includes('The transaction was sent, but the chain does not show this policy yet: ${notStoredReason(unseen)}'));
   assert.ok(unseen.includes('setUnconfirmedKey(nextBrowserKey)'), 'the new key is dropped while the write may still land');
   for (const dropped of ['setPrepared(null)', 'setApprovedPrepared(null)', 'setPendingWrite(null)']) {
     assert.ok(!unseen.includes(dropped), `${dropped} while the write may still land`);

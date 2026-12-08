@@ -88,22 +88,11 @@ export interface PolicyForm {
   /** refund_addresses: where a failed cross-chain deposit on each chain is
    *  refunded. One row per chain; `chain` is a canonical deposit chain name. */
   refund_addresses: RefundAddressRow[];
-  /** Addresses held to terms of their own (`rules.recipients`). */
-  recipients: RecipientRow[];
-}
-
-/**
- * An address with terms of its own. `exempt`: a transfer or a withdrawal to
- * it is outside the general limits, the hourly count and the approvals. Its
- * own caps (`limits`, minimal units, native NEAR in yoctoNEAR) hold for
- * everything sent to it; past one it is refused or, with `over: 'ask'`, waits
- * for the approvers.
- */
-export interface RecipientRow {
-  address: string;
-  exempt: boolean;
-  limits: TokenLimitRow[];
-  over: 'refuse' | 'ask';
+  /** Comma-separated addresses a payment on NEAR to which (a transfer, an
+   *  intents withdrawal or transfer to that account) is not counted in the
+   *  limits, the hourly count or the approvals: `rules.recipients`, each
+   *  `exempt`. A withdrawal to another chain and a contract call are counted. */
+  exempt_addresses: string;
 }
 
 /**
@@ -171,7 +160,7 @@ export const DEFAULT_POLICY: PolicyForm = {
   // SECURITY: never default this on — see `intents_call_enabled`.
   intents_call_enabled: false,
   refund_addresses: [],
-  recipients: [],
+  exempt_addresses: '',
 };
 
 // ============================================================================
@@ -589,65 +578,23 @@ function carryStored(built: Record<string, unknown>, stored: unknown): Record<st
   return out;
 }
 
-/** Token limit rows as a `limits` object (window → token → minimal units), or `null` when they set nothing. */
-function limitsOfRows(rows: TokenLimitRow[]): Record<string, Record<string, string>> | null {
-  const out: Record<string, Record<string, string>> = {};
-  for (const w of LIMIT_WINDOWS) {
-    const byToken: Record<string, string> = {};
-    for (const row of rows) {
-      const token = row.token.trim();
-      if (token && row[w]) byToken[token] = row[w];
-    }
-    if (Object.keys(byToken).length > 0) out[w] = byToken;
-  }
-  return Object.keys(out).length > 0 ? out : null;
-}
-
-/** A `limits` object read back into rows, one per token any window names. */
-function rowsOfLimits(limits: Record<string, Record<string, unknown>> | undefined): TokenLimitRow[] {
-  const tokens: string[] = [];
-  for (const w of LIMIT_WINDOWS) {
-    for (const token of Object.keys(limits?.[w] || {})) if (!tokens.includes(token)) tokens.push(token);
-  }
-  return tokens.map((token) => ({
-    token,
-    per_transaction: String(limits?.per_transaction?.[token] ?? ''),
-    hourly: String(limits?.hourly?.[token] ?? ''),
-    daily: String(limits?.daily?.[token] ?? ''),
-    monthly: String(limits?.monthly?.[token] ?? ''),
-  }));
-}
-
 /**
- * Every reason the keystore would refuse the form's recipient rows, in the
- * words of the form: an empty address, one named twice, a row that sets
- * nothing, an address the whitelist does not list, `ask` with nobody to ask.
+ * Every reason the keystore would refuse the form's exempt addresses, in the
+ * words of the form: one named twice, one the address list does not let through.
  */
-export function recipientsProblems(form: Pick<PolicyForm, 'recipients' | 'address_mode' | 'addresses'>, hasApprovers: boolean): string[] {
+export function exemptProblems(form: Pick<PolicyForm, 'exempt_addresses' | 'address_mode' | 'addresses'>): string[] {
   const problems: string[] = [];
   const seen: string[] = [];
   const list = addressList(form);
-  for (const row of form.recipients) {
-    const who = row.address.trim();
-    if (!who) {
-      problems.push('An address with terms of its own has no address.');
-      continue;
-    }
-    if (seen.some((a) => sameAddress(a, who))) problems.push(`${who} has terms twice: one row per address.`);
+  for (const who of exemptList(form)) {
+    if (seen.some((a) => sameAddress(a, who))) problems.push(`${who} is named twice among the addresses outside the limits.`);
     seen.push(who);
-    const caps = limitsOfRows(row.limits) !== null;
-    if (!row.exempt && !caps) problems.push(`${who}: set "not counted in the limits" or a limit of its own, or remove the row.`);
     if (form.address_mode === 'whitelist' && !list.some((a) => sameAddress(a, who))) {
-      problems.push(`${who} has terms of its own but is not on the address list: add it to the list.`);
+      problems.push(`${who} is outside the limits but not on the address list: add it to the list.`);
     }
     if (form.address_mode === 'blacklist' && list.some((a) => sameAddress(a, who))) {
-      problems.push(`${who} has terms of its own but is on the block list.`);
+      problems.push(`${who} is outside the limits but on the block list.`);
     }
-    if (caps && row.over === 'ask' && !hasApprovers) {
-      problems.push(`${who}: "ask me" past its limit needs approvers in "When must it ask you first?".`);
-    }
-    // Native NEAR has a row here, in yoctoNEAR: the general form keeps it in fields of its own.
-    problems.push(...tokenLimitsProblems(row.limits.filter((r) => r.token.trim() !== NATIVE_TOKEN_KEY)).map((p) => `${who}: ${p}`));
   }
   return problems;
 }
@@ -724,21 +671,8 @@ export function buildPolicyRules(
     rules.rate_limit = { max_per_hour: parseInt(form.max_per_hour, 10) };
   }
 
-  // A row is written as it stands, one that sets nothing included: the submit
-  // check names it (`recipientsProblems`) rather than the save dropping it.
-  const recipients = form.recipients
-    .filter((r) => r.address.trim() || r.exempt || r.limits.length > 0)
-    .map((r) => {
-      const entry: Record<string, unknown> = { address: r.address.trim() };
-      if (r.exempt) entry.exempt = true;
-      const own = limitsOfRows(r.limits);
-      if (own) {
-        entry.limits = own;
-        if (r.over === 'ask') entry.over = 'ask';
-      }
-      return entry;
-    });
-  if (recipients.length > 0) rules.recipients = recipients;
+  const exempt = exemptList(form);
+  if (exempt.length > 0) rules.recipients = exempt.map((address) => ({ address, exempt: true }));
 
   // Capabilities — each non-Built primitive is default-DENY; emit a capability only when
   // the owner opts in (absence = denied by the keystore). sign_message defaults on but its
@@ -884,6 +818,198 @@ export function autoUpToProblems(auto: AutoApproval): string[] {
 }
 
 const AUTO_WINDOW_WORDS: Record<AutoWindow, string> = { hourly: 'an hour', daily: 'a day', monthly: 'a month' };
+
+// ============================================================================
+// The approval block as the page edits it
+// ============================================================================
+
+/**
+ * Largest approver set a policy may declare.
+ *
+ * Mirrors `MAX_APPROVAL_VOTES` in the keystore (`keystore-worker/src/api.rs`), which caps how
+ * many votes one signing request may carry: verifying a vote costs a NEP-413 signature check, so
+ * an uncapped ballot is CPU a caller can spend on our behalf. A policy with more approvers than
+ * this is not merely discouraged — its threshold could never be met, because the votes would not
+ * fit in the request. The on-chain contract does not enforce this, so it is checked here, where
+ * the policy is written, rather than at the first signature that needs approval.
+ */
+export const MAX_APPROVERS = 16;
+
+/**
+ * Every type the engine holds to the approval threshold. A type missing here
+ * could not be excluded in the form, and an exclusion set through the API
+ * would be dropped on the next save.
+ */
+export const APPROVAL_TYPES = [
+  ['transfer', 'Send NEAR'],
+  ['intents_withdraw', 'Withdraw on NEAR'],
+  ['intents_transfer', 'Pay inside NEAR Intents'],
+  ['cross_chain_withdraw', 'Send to other chains'],
+  ['call', 'Contract calls'],
+  ['delete', 'Delete the wallet account'],
+  ['intents_swap', 'Swaps'],
+  ['limit_order', 'Limit orders'],
+  ['payment_check', 'Payment links'],
+] as const;
+export const ALL_APPROVAL_TYPES: readonly string[] = APPROVAL_TYPES.map(([type]) => type);
+export const DEFAULT_APPROVAL_TYPES: readonly string[] = ALL_APPROVAL_TYPES.filter((t) => t !== 'intents_swap');
+
+/** Count the approvers a policy would declare: the primary one plus each non-empty extra line. */
+export function countApprovers(primaryOwner: string, additional: string): number {
+  const extra = additional
+    .split('\n')
+    .filter((line) => line.split(',')[0]?.trim())
+    .length;
+  return (primaryOwner ? 1 : 0) + extra;
+}
+
+/** The approval block as the page edits it: one value for the whole section. */
+export interface ApprovalSettings {
+  /** The second factor is on: the policy carries an `approval` block. */
+  require: boolean;
+  /** `threshold.required`, as typed. */
+  required: string;
+  /** The approvers other than the owner, one `account[, role][, pubkey]` per line. */
+  additional: string;
+  /** `approval.locked`: the policy is changed only with the approvers' quorum. */
+  locked: boolean;
+  /** The key the stored policy pins the owner's own vote to, kept across a save. */
+  ownerPubkey?: string;
+  /** The types that wait for the approvers, of {@link ALL_APPROVAL_TYPES}. */
+  types: ReadonlySet<string>;
+  /** Exclusions the stored policy carries for types the form has no checkbox for: kept as stored. */
+  otherExcluded: string[];
+  /** `approval.auto_up_to`: what leaves in a window without asking. */
+  auto: AutoApproval;
+  /** A stored threshold over several windows: the form has one, so it is kept as stored and not edited. */
+  autoSeveral: Record<string, unknown> | null;
+}
+
+export const DEFAULT_APPROVAL_SETTINGS: ApprovalSettings = {
+  require: false,
+  required: '1',
+  additional: '',
+  locked: false,
+  types: new Set(DEFAULT_APPROVAL_TYPES),
+  otherExcluded: [],
+  auto: NO_AUTO_APPROVAL,
+  autoSeveral: null,
+};
+
+/**
+ * The approval section of a stored policy. The owner is the primary approver,
+ * written by the form itself: its line leaves the other approvers, and its
+ * pinned key (if any) is kept. A policy with no approval block is the default
+ * section, switched off.
+ */
+export function approvalSettingsOf(policy: Record<string, unknown>, owner: string): ApprovalSettings {
+  const parsed = parsePolicyResponse(policy).approval;
+  if (!parsed) return DEFAULT_APPROVAL_SETTINGS;
+  const stored = (asObject(policy.approval) ?? {}) as { excluded_types?: unknown; locked?: unknown; auto_up_to?: unknown };
+  const excluded = Array.isArray(stored.excluded_types) ? stored.excluded_types.filter((t): t is string => typeof t === 'string') : [];
+  const lines = parsed.approvers.split('\n');
+  const storedAuto = parseAutoUpTo(stored.auto_up_to);
+  return {
+    require: true,
+    required: parsed.required,
+    additional: lines.filter((line) => parseApproverLine(line)?.id !== owner).join('\n'),
+    locked: Boolean(stored.locked),
+    ownerPubkey: lines.map(parseApproverLine).find((a) => a?.id === owner)?.pubkey,
+    types: new Set(ALL_APPROVAL_TYPES.filter((t) => !excluded.includes(t))),
+    otherExcluded: excluded.filter((t) => !ALL_APPROVAL_TYPES.includes(t)),
+    auto: storedAuto.auto,
+    autoSeveral: storedAuto.several,
+  };
+}
+
+/**
+ * The `approval` block the section describes, over the stored one's members
+ * the form has no field for. A lock guards against the owner's own key, so
+ * under one the owner is no approver.
+ */
+export function buildApproval(settings: ApprovalSettings, owner: string, storedApproval: unknown): Record<string, unknown> {
+  const approvers: Approver[] = settings.locked
+    ? []
+    : [settings.ownerPubkey ? { id: owner, role: 'admin', pubkey: settings.ownerPubkey } : { id: owner, role: 'admin' }];
+  for (const line of settings.additional.split('\n')) {
+    const approver = parseApproverLine(line);
+    if (approver) approvers.push(approver);
+  }
+  const excluded_types = [...ALL_APPROVAL_TYPES.filter((t) => !settings.types.has(t)), ...settings.otherExcluded];
+  const auto_up_to = settings.autoSeveral ?? buildAutoUpTo(settings.auto);
+  return approvalWithStored(
+    {
+      threshold: { required: parseInt(settings.required, 10) || 1 },
+      ...(excluded_types.length > 0 ? { excluded_types } : {}),
+      approvers,
+      ...(settings.locked ? { locked: true } : {}),
+      ...(auto_up_to ? { auto_up_to } : {}),
+    },
+    storedApproval,
+  );
+}
+
+/**
+ * Why the approval section cannot be stored as it stands, or `null`. Without
+ * `amounts` the amounts that run without asking are not looked at: a policy
+ * edited by hand carries its own.
+ */
+export function approvalSettingsProblem(settings: ApprovalSettings, owner: string, amounts = true): string | null {
+  if (!settings.require) return null;
+  // The keystore refuses a signing request carrying more than MAX_APPROVERS
+  // votes, so a larger set could never reach its threshold.
+  const count = countApprovers(owner, settings.additional);
+  if (count > MAX_APPROVERS) {
+    return (
+      `Too many approvers: ${count} (limit ${MAX_APPROVERS}, including you). ` +
+      `A signing request cannot carry more votes than that, so a larger set could never reach its threshold.`
+    );
+  }
+  if (amounts && !settings.autoSeveral) {
+    const problems = autoUpToProblems(settings.auto);
+    if (problems.length > 0) return problems.join(' ');
+  }
+  return null;
+}
+
+/**
+ * Whether two stored policies have the same approvers, threshold and lock:
+ * the part of the approval block the site writes into both of an agent's
+ * policies. Two policies without an approval block agree.
+ */
+export function sameApprovers(a: Record<string, unknown> | null, b: Record<string, unknown> | null): boolean {
+  const of = (policy: Record<string, unknown> | null) => {
+    const approval = asObject(policy?.approval);
+    if (!approval) return null;
+    const parsed = parsePolicyResponse({ approval }).approval;
+    return {
+      required: parsed?.required ?? '1',
+      approvers: (parsed?.approvers ?? '').split('\n').filter(Boolean).sort(),
+      locked: approval.locked === true,
+    };
+  };
+  return sameJson(of(a), of(b));
+}
+
+/**
+ * Why a form cannot be stored as it stands, in the form's words, or `null`.
+ * `approval` says whether the policy carries an approval block.
+ */
+export function policyFormProblem(form: PolicyForm, approval: boolean): string | null {
+  if (form.ask_unlisted && form.address_mode === 'whitelist' && !approval) {
+    return 'Asking about a new address needs the second factor on: there is nobody to ask.';
+  }
+  const limitProblems = tokenLimitsProblems(form.token_limits);
+  if (limitProblems.length > 0) return limitProblems.join(' ');
+  const exemptProblemList = exemptProblems(form);
+  if (exemptProblemList.length > 0) return exemptProblemList.join(' ');
+  const timeProblems = timeRestrictionProblems(form);
+  if (timeProblems.length > 0) return timeProblems.join(' ');
+  if (form.address_mode === 'whitelist' && addressList(form).length === 0) {
+    return 'The address list is empty: the wallet could pay no one, you included.';
+  }
+  return null;
+}
 
 // ============================================================================
 // Parse policy API response back to form fields
@@ -1068,12 +1194,10 @@ export function parsePolicyResponse(
     solana_sign_raw_tx: caps.solana_sign?.raw_tx === true,
     intents_call_enabled: caps.intents_call?.allowed === true,
     refund_addresses: Object.entries(data.refund_addresses || {}).map(([chain, address]) => ({ chain, address })),
-    recipients: (Array.isArray(rules.recipients) ? rules.recipients : []).map((r: any) => ({
-      address: String(r?.address ?? ''),
-      exempt: r?.exempt === true,
-      limits: rowsOfLimits(r?.limits),
-      over: r?.over === 'ask' ? 'ask' : 'refuse',
-    })),
+    exempt_addresses: (Array.isArray(rules.recipients) ? rules.recipients : [])
+      .filter((r: any) => r?.exempt === true && typeof r?.address === 'string')
+      .map((r: any) => r.address)
+      .join(', '),
   };
 
   let approval: ParsedPolicy['approval'] = null;
@@ -1118,6 +1242,11 @@ export function addressList(form: Pick<PolicyForm, 'addresses'>): string[] {
   return form.addresses.split(',').map((a) => a.trim()).filter(Boolean);
 }
 
+/** The form's exempt addresses as a list. */
+export function exemptList(form: Pick<PolicyForm, 'exempt_addresses'>): string[] {
+  return form.exempt_addresses.split(',').map((a) => a.trim()).filter(Boolean);
+}
+
 /** Whether two spellings name one address: account ids and hex addresses compare without case. */
 export function sameAddress(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
@@ -1125,8 +1254,9 @@ export function sameAddress(a: string, b: string): boolean {
 
 /**
  * The policy a new agent wallet starts from: money leaves only to the listed
- * addresses — the owner's account and the wallet's own, where a withdrawal
- * with no recipient lands — as a transfer or a withdrawal, on NEAR or to
+ * addresses — the owner's account, the wallet's own, where a withdrawal with
+ * no recipient lands, and an agent's wallet contract, where money returns
+ * outside the limits — as a transfer or a withdrawal, on NEAR or to
  * another chain. No contract call, so a contract listed by mistake opens
  * nothing; every other capability off; only tokens with a limit row move.
  */
@@ -1140,41 +1270,44 @@ export function protectedAgentPolicy(params: {
   walletContract?: string | null;
 }): PolicyForm {
   const { ownerAccount, walletAccount, tokens = [], walletContract } = params;
-  return {
-    ...DEFAULT_POLICY,
-    address_mode: 'whitelist',
-    addresses: [ownerAccount, walletContract, walletAccount].filter(Boolean).join(', '),
-    transaction_types: 'transfer,intents_withdraw,intents_transfer',
-    cross_chain_withdraw_enabled: true,
-    only_limited_tokens: true,
-    token_limits: tokens.map((token) => ({ token, per_transaction: '', hourly: '', daily: '', monthly: '' })),
-    recipients: walletContract ? [{ address: walletContract, exempt: true, limits: [], over: 'refuse' }] : [],
-  };
-}
-
-/** The row of `address` among the form's recipients, if any. */
-export function recipientRow(form: Pick<PolicyForm, 'recipients'>, address: string): RecipientRow | undefined {
-  return form.recipients.find((r) => sameAddress(r.address, address));
+  return protectedStart({ addresses: [ownerAccount, walletContract, walletAccount], tokens, crossChain: true, exempt: walletContract ?? '' });
 }
 
 /**
- * The form with the working account's terms set from the hot-wallet block:
- * with a daily amount in any token, the working account is outside the
- * general limits and held to those amounts per day, past them `over`; with
- * none, it has no row and counts in the general limits like any address.
+ * The policy a wallet contract starts from: what OutLayer co-signs from the
+ * contract goes only to the owner's account and the agent's working account,
+ * as a transfer, an intents withdrawal or an intents transfer on NEAR. No
+ * other chain, no contract call, no capability; only tokens with a limit row
+ * move, and nothing is outside the limits — the limits are what may leave the
+ * contract.
  */
-export function withHotWalletCap(
-  form: PolicyForm,
-  workingAccount: string,
-  daily: Record<string, string>,
-  over: 'refuse' | 'ask',
-): PolicyForm {
-  const rest = form.recipients.filter((r) => !sameAddress(r.address, workingAccount));
-  const limits: TokenLimitRow[] = Object.entries(daily)
-    .filter(([, units]) => units)
-    .map(([token, units]) => ({ token, per_transaction: '', hourly: '', daily: units, monthly: '' }));
-  if (limits.length === 0) return { ...form, recipients: rest };
-  return { ...form, recipients: [...rest, { address: workingAccount, exempt: true, limits, over }] };
+export function protectedContractPolicy(params: {
+  ownerAccount: string;
+  /** The agent's working account: the wallet's own NEAR account, which OutLayer signs for alone. */
+  workingAccount: string;
+  /** Tokens to open a limit row for (the amounts are the owner's to type). */
+  tokens?: string[];
+}): PolicyForm {
+  const { ownerAccount, workingAccount, tokens = [] } = params;
+  return protectedStart({ addresses: [ownerAccount, workingAccount], tokens, crossChain: false, exempt: '' });
+}
+
+/**
+ * A protected start: money leaves only to `addresses`, as a transfer, an
+ * intents withdrawal or an intents transfer — to another chain when
+ * `crossChain` — in the tokens with a limit row; `exempt` is outside the limits.
+ */
+function protectedStart(params: { addresses: Array<string | null | undefined>; tokens: string[]; crossChain: boolean; exempt: string }): PolicyForm {
+  return {
+    ...DEFAULT_POLICY,
+    address_mode: 'whitelist',
+    addresses: params.addresses.filter(Boolean).join(', '),
+    transaction_types: 'transfer,intents_withdraw,intents_transfer',
+    cross_chain_withdraw_enabled: params.crossChain,
+    only_limited_tokens: true,
+    token_limits: params.tokens.map((token) => ({ token, per_transaction: '', hourly: '', daily: '', monthly: '' })),
+    exempt_addresses: params.exempt,
+  };
 }
 
 /**
@@ -1203,6 +1336,22 @@ export function addressProblem(address: string): string | null {
     return `'${a.slice(0, 40)}' is not an address: 1-128 printable characters, no spaces or commas.`;
   }
   return null;
+}
+
+/** A storage deposit in NEAR, rounded up to four decimals. */
+export function depositNear(yocto: bigint | string): string {
+  const unit = BigInt('100000000000000000000'); // 1e20 yocto = 0.0001 NEAR
+  const tenThousandths = (BigInt(yocto) + unit - BigInt(1)) / unit;
+  return (Number(tenThousandths) / 10000).toString();
+}
+
+/** A policy's plaintext, laid out to be read; shown as it is when it is not JSON. */
+export function prettyPolicy(text: string): string {
+  try {
+    return JSON.stringify(JSON.parse(text), null, 2);
+  } catch {
+    return text;
+  }
 }
 
 /** How a token is named and scaled in the summary; `null` when the catalog does not know it. */
@@ -1236,7 +1385,7 @@ export function summarizePolicy(
     auto?: AutoApproval | null;
     /** The stored policy sets amounts for several periods, kept as stored: the form cannot put them in words. */
     autoKept?: boolean;
-    /** The agent's wallet contract: outside the limits, it is no caution — what goes there is under two signatures. */
+    /** The agent's wallet contract: outside the limits, it is no caution — what goes there moves only with two signatures. */
     walletContract?: string | null;
   },
 ): PolicySummary {
@@ -1351,33 +1500,10 @@ export function summarizePolicy(
     }
   }
 
-  for (const row of form.recipients) {
-    const who = row.address.trim();
-    if (!who) continue;
-    const own = row.limits
-      .map((r) => {
-        const token = r.token.trim();
-        const label = token === NATIVE_TOKEN_KEY ? { symbol: 'NEAR', decimals: 24 } : options.tokenLabel?.(token) ?? null;
-        const words = limitWords({
-          per_transaction: r.per_transaction && label ? amount(r.per_transaction, label.decimals) : r.per_transaction,
-          hourly: r.hourly && label ? amount(r.hourly, label.decimals) : r.hourly,
-          daily: r.daily && label ? amount(r.daily, label.decimals) : r.daily,
-          monthly: r.monthly && label ? amount(r.monthly, label.decimals) : r.monthly,
-        });
-        return words ? `${label ? label.symbol : token === '*' ? 'any token' : token} up to ${words}${label || token === '*' ? '' : ' (minimal units)'}` : '';
-      })
-      .filter(Boolean)
-      .join('; ');
-    const past = row.over === 'ask' ? 'past that it asks you' : 'past that it is refused';
-    if (row.exempt && !own) {
-      can.push(`Send to ${who} with no limit: not counted in the limits above.`);
-      if (!options.walletContract || !sameAddress(who, options.walletContract)) {
-        cautions.push(`${who} is outside every limit: whatever is sent there is that address's to move.`);
-      }
-    } else if (row.exempt) {
-      can.push(`Send to ${who}: ${own}, outside the limits above; ${past}.`);
-    } else if (own) {
-      can.push(`Send to ${who} within the limits above and no more than ${own}; ${past}.`);
+  for (const who of exemptList(form)) {
+    can.push(`Pay ${who} on NEAR without counting it in the limits, the hourly count or the approvals.`);
+    if (!options.walletContract || !sameAddress(who, options.walletContract)) {
+      cautions.push(`${who} is outside every limit: whatever is sent there is that address's to move.`);
     }
   }
 
@@ -1768,6 +1894,42 @@ export function assertPolicyIsTheOneBuilt(policyJson: string, policyData: Record
 }
 
 /**
+ * Which of an agent's policies a request is about: the agent's own, which
+ * governs its NEAR account (`agent`), or the one of its wallet contract, which
+ * governs what OutLayer co-signs from the contract (`wallet_contract`). Each
+ * is stored in the policy contract under a key of its own.
+ */
+export type PolicyOf = 'agent' | 'wallet_contract';
+
+/** What each of an agent's policies is called in a sentence. */
+export const POLICY_NAMES: Record<PolicyOf, string> = {
+  wallet_contract: "the wallet contract's policy",
+  agent: "the working account's policy",
+};
+
+/** The name of `policyOf` in a sentence; a wallet's only policy when none is given. */
+export function policyName(policyOf?: PolicyOf): string {
+  return policyOf ? POLICY_NAMES[policyOf] : "the wallet's policy";
+}
+
+/** A name that opens a sentence. */
+export function capitalized(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Throws unless the API's answer names the policy `policyOf` it was asked
+ * about; `consequence` says what did not happen.
+ */
+function assertAnswerIsFor(answer: unknown, policyOf: PolicyOf, route: string, consequence: string): void {
+  const named = asObject(answer)?.policy_of;
+  if (named !== policyOf) {
+    const answered = typeof named === 'string' ? `\`${named}\`` : 'no policy';
+    throw new Error(`Do not go on: ${route} answered for ${answered}, not for ${POLICY_NAMES[policyOf]}. ${consequence}`);
+  }
+}
+
+/**
  * Who reads and prepares a wallet's policy: the wallet's own key (`wk_…`), or
  * the owner's signed-in session (`os_…`) together with the wallet it names.
  */
@@ -1785,7 +1947,8 @@ export function credentialHeaders(credential: WalletCredential): Record<string, 
  * asked for the plaintext of `encryptedData` with the keystore's statement,
  * and the answer is used only once {@link verifyPolicyStatement} holds it to
  * these bytes. `encryptedData` is the caller's own — read from the contract
- * through its own RPC. Members the document holds as `null` are left out.
+ * through its own RPC, under `walletPubkey`, the key of the policy `policyOf`.
+ * Members the document holds as `null` are left out.
  */
 export async function readVerifiedPolicy(params: {
   coordinatorUrl: string;
@@ -1794,27 +1957,31 @@ export async function readVerifiedPolicy(params: {
   walletPubkey: string;
   encryptedData: string;
   viewMethod: ViewMethod;
+  /** Which of the agent's policies the ciphertext is; the agent's when not given. */
+  policyOf?: PolicyOf;
 }): Promise<Record<string, unknown>> {
-  const { coordinatorUrl, credential, daoId, walletPubkey, encryptedData, viewMethod } = params;
+  const { coordinatorUrl, credential, daoId, walletPubkey, encryptedData, viewMethod, policyOf = 'agent' } = params;
   const resp = await fetch(`${coordinatorUrl}/wallet/v1/open-policy`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...credentialHeaders(credential) },
-    body: JSON.stringify({ encrypted_data: encryptedData }),
+    body: JSON.stringify({ encrypted_data: encryptedData, policy_of: policyOf }),
   });
   if (!resp.ok) {
     const err = await resp.json().catch(() => ({}));
     throw new Error(err.message || `The policy could not be read (HTTP ${resp.status})`);
   }
-  const plaintext = await verifyPolicyStatement(await resp.json(), { daoId, walletPubkey, encryptedData, viewMethod });
+  const answer = await resp.json();
+  assertAnswerIsFor(answer, policyOf, 'open-policy', 'Nothing is shown.');
+  const plaintext = await verifyPolicyStatement(answer, { daoId, walletPubkey, encryptedData, viewMethod });
   const document = asObject(JSON.parse(plaintext));
   if (!document) throw new Error('The policy on chain is not a JSON object.');
   return Object.fromEntries(Object.entries(document).filter(([, value]) => value !== null));
 }
 
 /** Why a policy stored under another account is not the connected account's: the contract takes changes only from its owner. */
-function storedByAnother(storedBy: unknown, account: string): string {
+function storedByAnother(storedBy: unknown, account: string, policyOf?: PolicyOf): string {
   const by = typeof storedBy === 'string' && storedBy ? storedBy : 'an account the contract does not name';
-  return `The policy on chain for this wallet was stored by ${by}, not by your account ${account}. Only ${by} can change or remove it, so it is not yours and is not shown as yours.`;
+  return `${capitalized(policyName(policyOf))} on chain was stored by ${by}, not by your account ${account}. Only ${by} can change or remove it, so it is not yours and is not shown as yours.`;
 }
 
 /**
@@ -1833,6 +2000,8 @@ export async function readPolicyOnChain(params: {
   /** The connected NEAR account: a policy stored by another is not read as its own. */
   owner: string;
   viewMethod: ViewMethod;
+  /** Which of the agent's policies `walletPubkey` keys; the agent's when not given. */
+  policyOf?: PolicyOf;
 }): Promise<Record<string, unknown> | null> {
   const { contractId, walletPubkey, owner, viewMethod } = params;
   if (!owner) throw new Error('Connect your NEAR account: whose policy this wallet has is checked against it.');
@@ -1840,7 +2009,7 @@ export async function readPolicyOnChain(params: {
   if (answer === null) return null;
   const onChain = asObject(answer);
   if (!onChain) throw new Error('The contract answered the policy in a form this page does not read.');
-  if (onChain.owner !== owner) throw new Error(storedByAnother(onChain.owner, owner));
+  if (onChain.owner !== owner) throw new Error(storedByAnother(onChain.owner, owner, params.policyOf));
   if (typeof onChain.encrypted_data !== 'string') throw new Error('The contract answered a policy with no ciphertext.');
   return readVerifiedPolicy({ ...params, encryptedData: onChain.encrypted_data });
 }
@@ -1864,17 +2033,23 @@ export type ChainPolicy =
 
 export async function readChainPolicy(params: {
   contractId: string;
-  /** The wallet the API named, as the contract stores it: `ed25519:<hex>`. */
+  /**
+   * The key the API named for the policy, as the contract stores it:
+   * `ed25519:<hex>` — the wallet's own for the agent's policy, the one the
+   * enclave derives for a wallet contract's.
+   */
   walletPubkey: string;
   /** The connected NEAR account. */
   owner: string;
   viewMethod: ViewMethod;
+  /** Which of the agent's policies `walletPubkey` keys; the wallet's only one when not given. */
+  policyOf?: PolicyOf;
 }): Promise<ChainPolicy> {
-  const { contractId, walletPubkey, owner, viewMethod } = params;
+  const { contractId, walletPubkey, owner, viewMethod, policyOf } = params;
   const unread = (why: string): ChainPolicy => ({
     status: 'blocked',
     storedBy: null,
-    reason: `Could not read the wallet's policy from the chain (${why}). Nothing is shown and nothing can be stored until it is read: reload the page.`,
+    reason: `Could not read ${policyName(policyOf)} from the chain (${why}). Nothing is shown and nothing can be stored until it is read: reload the page.`,
   });
   if (!owner) return unread('no NEAR account is connected');
   let answer: unknown;
@@ -1890,7 +2065,7 @@ export async function readChainPolicy(params: {
       return {
         status: 'blocked',
         storedBy: typeof onChain.owner === 'string' ? onChain.owner : null,
-        reason: `${storedByAnother(onChain.owner, owner)} This page shows no form for it and stores nothing.`,
+        reason: `${storedByAnother(onChain.owner, owner, policyOf)} This page shows no form for it and stores nothing.`,
       };
     }
     if (typeof onChain.encrypted_data !== 'string') return unread('the contract answered a policy with no ciphertext');
@@ -1914,6 +2089,8 @@ export interface PreparePolicyParams {
   coordinatorUrl: string;
   credential: WalletCredential;
   walletId: string;
+  /** Which of the agent's policies this write stores. */
+  policyOf: PolicyOf;
   policyJsonText: string;
   contractId: string;
   /**
@@ -1925,7 +2102,11 @@ export interface PreparePolicyParams {
    * anyone else, and no other signature of the wallet can be filed as a policy.
    */
   callerAccountId: string;
-  /** The wallet's key as the contract stores it, `ed25519:<hex>`: the page's own, which the write must be for. */
+  /**
+   * The policy's key as the contract stores it, `ed25519:<hex>`: the page's
+   * own, which the write must be for — the wallet's key for the agent's
+   * policy, the one the API named for a wallet contract's.
+   */
   walletPubkey: string;
   /** The keystore DAO whose approved keystore must have stated the ciphertext. */
   keystoreDaoId: string;
@@ -1957,6 +2138,8 @@ export interface ApprovedPolicyWrite {
 
 /** A write that needs only the owner's transaction: the signed blob and its storage deposit. */
 export interface PreparedPolicyWrite {
+  /** Which of the agent's policies the write stores. */
+  policyOf: PolicyOf;
   write: ApprovedPolicyWrite;
   /** The storage deposit `store_wallet_policy` is sent with, in yoctoNEAR. */
   depositYocto: string;
@@ -1972,6 +2155,8 @@ export type PreparePolicyResult =
   | { pending: false; prepared: PreparedPolicyWrite }
   | {
       pending: true;
+      /** Which of the agent's policies the change stores. */
+      policyOf: PolicyOf;
       approvalId: string;
       requestId: string;
       requiredApprovals: number;
@@ -1998,7 +2183,7 @@ export type PreparePolicyResult =
  * not something to run speculatively against a wallet that has a policy.
  */
 export async function preparePolicyWrite(params: PreparePolicyParams): Promise<PreparePolicyResult> {
-  const { coordinatorUrl, credential, walletId, policyJsonText, contractId, callerAccountId, walletPubkey, keystoreDaoId, viewMethod } = params;
+  const { coordinatorUrl, credential, walletId, policyOf, policyJsonText, contractId, callerAccountId, walletPubkey, keystoreDaoId, viewMethod } = params;
 
   if (!callerAccountId) {
     throw new Error('Connect your NEAR wallet first — the policy signature names the account that submits it.');
@@ -2023,13 +2208,14 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
   const encryptResp = await fetch(`${coordinatorUrl}/wallet/v1/encrypt-policy`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...credentialHeaders(credential) },
-    body: JSON.stringify({ wallet_id: walletId, ...policyData }),
+    body: JSON.stringify({ wallet_id: walletId, policy_of: policyOf, ...policyData }),
   });
   if (!encryptResp.ok) {
     const errorData = await encryptResp.json().catch(() => ({}));
     throw new Error(errorData.message || `Policy encryption failed (HTTP ${encryptResp.status})`);
   }
   const encrypted = await encryptResp.json();
+  assertAnswerIsFor(encrypted, policyOf, 'encrypt-policy', 'Nothing was sent.');
   const encryptedData: unknown = encrypted.encrypted_base64;
   if (typeof encryptedData !== 'string') throw new Error('Policy encryption answered no ciphertext. Nothing was sent.');
   const plaintext = await verifyPolicyStatement(encrypted, { daoId: keystoreDaoId, walletPubkey, encryptedData, viewMethod });
@@ -2040,13 +2226,14 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
   const signResp = await fetch(`${coordinatorUrl}/wallet/v1/sign-policy`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...credentialHeaders(credential) },
-    body: JSON.stringify({ encrypted_data: encryptedData, caller: callerAccountId, unfreeze: params.unfreeze }),
+    body: JSON.stringify({ encrypted_data: encryptedData, caller: callerAccountId, unfreeze: params.unfreeze, policy_of: policyOf }),
   });
   if (!signResp.ok) {
     const signErr = await signResp.json().catch(() => ({}));
     throw new Error(signErr.message || `Policy signing failed (HTTP ${signResp.status})`);
   }
   const signed = await signResp.json();
+  assertAnswerIsFor(signed, policyOf, 'sign-policy', 'Nothing was stored.');
   // What sign-policy hashed is the plaintext the keystore stated.
   const assertStatedHash = (hashed: unknown) => {
     if (hashed !== policyHash) {
@@ -2072,6 +2259,7 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
     }
     return {
       pending: true,
+      policyOf,
       approvalId: String(signed.approval_id),
       requestId: String(signed.request_id),
       requiredApprovals: Number(signed.required_approvals ?? 0),
@@ -2099,7 +2287,7 @@ export async function preparePolicyWrite(params: PreparePolicyParams): Promise<P
     unfreeze: signed.unfreeze === true,
     validUntil: Number(signed.valid_until),
   };
-  return { pending: false, prepared: { write, depositYocto: await policyStorageDeposit(contractId, viewMethod, write) } };
+  return { pending: false, prepared: { policyOf, write, depositYocto: await policyStorageDeposit(contractId, viewMethod, write) } };
 }
 
 /** Whether a prepared write's signature is still good to send. */
@@ -2107,21 +2295,10 @@ export function preparedWriteIsFresh(prepared: PreparedPolicyWrite): boolean {
   return prepared.write.validUntil * 1000 > Date.now();
 }
 
-/**
- * Send `store_wallet_policy` with a prepared write. Call this from a click
- * and nowhere else: the wallet opens on its first line, with nothing awaited
- * before it.
- */
-export async function storePreparedPolicy(params: {
-  coordinatorUrl: string;
-  walletId: string;
-  contractId: string;
-  prepared: PreparedPolicyWrite;
-  signAndSendTransaction: SignAndSendTransaction;
-}): Promise<void> {
-  const { coordinatorUrl, walletId, contractId, prepared, signAndSendTransaction } = params;
+/** The `store_wallet_policy` action of a prepared write, with its storage deposit. */
+function storeWalletPolicyAction(prepared: PreparedPolicyWrite) {
   const { write, depositYocto } = prepared;
-  const action = actionCreators.functionCall(
+  return actionCreators.functionCall(
     'store_wallet_policy',
     {
       wallet_pubkey: write.walletPubkey,
@@ -2135,20 +2312,94 @@ export async function storePreparedPolicy(params: {
     BigInt('100000000000000'),
     BigInt(depositYocto),
   );
-  const outcome = await signAndSendTransaction({ receiverId: contractId, actions: [action] });
-  const failure = (outcome as { status?: { Failure?: unknown } } | null | undefined)?.status?.Failure;
-  if (failure != null) {
-    throw new Error(
-      `The transaction failed, and the policy was not stored: ${typeof failure === 'string' ? failure : JSON.stringify(failure)}`,
-    );
-  }
+}
 
-  // The coordinator re-reads the chain; nothing of the policy is sent here.
+/** The failure a wallet's outcome carries, in words, or `null` when it carries none. */
+function transactionFailure(outcome: unknown): string | null {
+  const failure = (outcome as { status?: { Failure?: unknown } } | null | undefined)?.status?.Failure;
+  if (failure == null) return null;
+  return typeof failure === 'string' ? failure : JSON.stringify(failure);
+}
+
+/** The coordinator re-reads the wallet's policies from the chain; nothing of a policy is sent. */
+async function invalidatePolicyCache(coordinatorUrl: string, walletId: string): Promise<void> {
   await fetch(`${coordinatorUrl}/wallet/v1/invalidate-cache`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ wallet_id: walletId }),
   }).catch(() => {});
+}
+
+/** How the reads after a store are made: `untilShown` of `payment-key-landing`. */
+export type UntilShown = <S>(params: { read: () => Promise<S>; shows: (state: S) => boolean; current: () => boolean }) => Promise<Landing<S>>;
+
+/**
+ * Store several prepared writes of one wallet — its agent's policy and its
+ * wallet contract's — in ONE transaction: one `store_wallet_policy` action per
+ * write, each with its own storage deposit. Actions of one transaction to one
+ * receiver run in one receipt, so every write is stored or none is. Call this
+ * from a click and nowhere else: the wallet opens on its first await.
+ *
+ * Then the coordinator is told to re-read the chain, and the chain is read
+ * (`readChainPolicy`, under `owner`) until it holds every write: the answer is
+ * `wait`'s, with the states in the order of `writes`. A transaction that comes
+ * back with a failure throws: nothing was stored.
+ */
+export async function storePreparedPolicies(params: {
+  coordinatorUrl: string;
+  walletId: string;
+  contractId: string;
+  writes: PreparedPolicyWrite[];
+  signAndSendTransaction: SignAndSendTransaction;
+  /** The account that sends the transaction: the stored policies are its. */
+  owner: string;
+  viewMethod: ViewMethod;
+  /** Whether `owner` is still the connected account: once it is not, the reads stop. */
+  current: () => boolean;
+  wait: UntilShown;
+  /** Told once the wallet answered with no failure, before the chain is read. */
+  sent?: () => void;
+}): Promise<Landing<ChainPolicy[]>> {
+  const { coordinatorUrl, walletId, contractId, writes, signAndSendTransaction, owner, viewMethod, current, wait } = params;
+  if (writes.length === 0) throw new Error('There is no policy to store. Nothing was sent.');
+  const keys = writes.map((prepared) => prepared.write.walletPubkey);
+  if (new Set(keys).size !== keys.length) throw new Error('Two writes for one policy cannot go in one transaction. Nothing was sent.');
+  const outcome = await signAndSendTransaction({ receiverId: contractId, actions: writes.map(storeWalletPolicyAction) });
+  const failure = transactionFailure(outcome);
+  if (failure !== null) {
+    throw new Error(`The transaction failed, and no policy was stored: ${failure}`);
+  }
+  params.sent?.();
+  await invalidatePolicyCache(coordinatorUrl, walletId);
+  return wait({
+    read: () =>
+      Promise.all(
+        writes.map((prepared) =>
+          readChainPolicy({ contractId, walletPubkey: prepared.write.walletPubkey, owner, viewMethod, policyOf: prepared.policyOf }),
+        ),
+      ),
+    shows: (states) => states.every((state, i) => holdsWrite(state, writes[i].write)),
+    current,
+  });
+}
+
+/**
+ * Whether the policy text `policyJsonText` would store something other than
+ * `stored`, the policy on chain as read and verified (`readVerifiedPolicy`,
+ * members held as `null` left out); `null` when the chain holds none. A text
+ * that is not a policy counts as a change: preparing it says why.
+ */
+export function policyChanged(stored: Record<string, unknown> | null, policyJsonText: string): boolean {
+  if (!stored) return true;
+  let document: Record<string, unknown>;
+  try {
+    const parsed = asObject(JSON.parse(policyJsonText));
+    if (!parsed) return true;
+    document = storedPolicyDocument(parsed);
+  } catch {
+    return true;
+  }
+  return !sameJson(Object.fromEntries(Object.entries(document).filter(([, value]) => value !== null)), stored);
 }
 
 /**
@@ -2175,8 +2426,20 @@ export function notStoredReason(landed: Extract<Landing<ChainPolicy>, { kind: 'n
 }
 
 /**
+ * Why the chain does not hold every write of one transaction
+ * (`storePreparedPolicies`), naming the policy whose write it does not show
+ * (`POLICY_NAMES`).
+ */
+export function notAllStoredReason(landed: Extract<Landing<ChainPolicy[]>, { kind: 'not_shown' | 'unread' }>, writes: PreparedPolicyWrite[]): string {
+  if (landed.kind === 'unread') return notStoredReason(landed);
+  const missing = writes.findIndex((prepared, i) => !holdsWrite(landed.state[i] ?? { status: 'none' }, prepared.write));
+  if (missing < 0) return 'the chain shows every policy this transaction sent';
+  return `${POLICY_NAMES[writes[missing].policyOf]}: ${notStoredReason({ kind: 'not_shown', state: landed.state[missing] ?? { status: 'none' } })}`;
+}
+
+/**
  * The write a locked policy's approvers released, read off its request and
- * priced — ready for `storePreparedPolicy`. Opens no wallet.
+ * priced — ready for `storePreparedPolicies`. Opens no wallet.
  *
  * It is taken only for the wallet and the ciphertext `preparePolicyWrite`
  * verified when the change was filed (`walletPubkey`, `encryptedData` of its
@@ -2187,6 +2450,8 @@ export async function prepareApprovedPolicy(params: {
   credential: WalletCredential;
   requestId: string;
   contractId: string;
+  /** Which of the agent's policies the change was filed for. */
+  policyOf: PolicyOf;
   walletPubkey: string;
   encryptedData: string;
   /** Whether the change was filed to lift the contract's freeze. */
@@ -2197,7 +2462,7 @@ export async function prepareApprovedPolicy(params: {
   | { status: 'failed'; error: string }
   | { status: 'ready'; prepared: PreparedPolicyWrite }
 > {
-  const { coordinatorUrl, credential, requestId, contractId, viewMethod } = params;
+  const { coordinatorUrl, credential, requestId, contractId, policyOf, viewMethod } = params;
   const resp = await fetch(`${coordinatorUrl}/wallet/v1/requests/${encodeURIComponent(requestId)}`, {
     headers: credentialHeaders(credential),
   });
@@ -2233,7 +2498,7 @@ export async function prepareApprovedPolicy(params: {
   if (write.validUntil * 1000 < Date.now()) {
     return { status: 'failed', error: 'the approved signature expired before it was stored; submit the policy again' };
   }
-  return { status: 'ready', prepared: { write, depositYocto: await policyStorageDeposit(contractId, viewMethod, write) } };
+  return { status: 'ready', prepared: { policyOf, write, depositYocto: await policyStorageDeposit(contractId, viewMethod, write) } };
 }
 
 /**

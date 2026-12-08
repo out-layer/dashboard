@@ -50,7 +50,7 @@ const MODES: React.ReactNode[][] = [
     'the wallet’s own addresses: NEAR, NEAR Intents, EVM, Solana, a confidential balance, venue accounts',
     'the wallet contract: a NEAR account, with its NEAR and its balance inside NEAR Intents',
   ],
-  ['Who signs a move', 'the enclave, within the owner’s policy', 'the agent’s key and the enclave’s key, both ML-DSA-65; the wallet contract verifies both'],
+  ['Who signs a move', 'the enclave, within the wallet’s policy (agent)', 'the agent’s key and the enclave’s key, both ML-DSA-65; the wallet contract verifies both, and the enclave signs within the wallet contract’s own policy (wallet_contract)'],
   ['What the agent holds', 'an API key; no private key', 'its own ML-DSA-65 key (a 32-byte seed), and the API key of its working account'],
   [
     'Cost of a move',
@@ -65,7 +65,7 @@ const MODES: React.ReactNode[][] = [
   [
     'What the owner does at setup',
     'nothing is required; a policy and the registration for the owner’s exit are the owner’s choice',
-    'registers for the owner’s exit, installs the wallet contract on an account, stores a policy',
+    'registers for the owner’s exit and installs the wallet contract on an account; stores the wallet contract’s policy and the working account’s when the agent gets money',
   ],
   [
     'Leaving',
@@ -77,7 +77,7 @@ const MODES: React.ReactNode[][] = [
 const HOLDERS: React.ReactNode[][] = [
   ['Agent', 'its ML-DSA-65 key: it signs the agent’s requests to the API and the agent’s half of every move', 'move nothing'],
   ['Enclave (Intel TDX)', 'nothing at rest; it derives its key for a wallet contract when it signs', 'move nothing out of the wallet contract'],
-  ['Owner account', 'the right to store the policy, freeze and start an exit; approve while the policy is not locked', 'move nothing out of the wallet contract before an exit completes'],
+  ['Owner account', 'the right to store the two policies, freeze and start an exit; approve while a policy is not locked', 'move nothing out of the wallet contract before an exit completes'],
   ['Wallet contract', 'the agent’s main balance; the hashes of the two public keys in its state', 'nothing: it executes a request that carries both signatures'],
   [
     'The account’s own NEAR access keys',
@@ -115,7 +115,7 @@ const KINDS: React.ReactNode[][] = [
 const STATUSES: React.ReactNode[][] = [
   [
     <C key="s">pending_approval</C>,
-    <>The policy asks for approvers; <C>approval_id</C> names the vote</>,
+    <>The wallet contract&rsquo;s policy asks for its approvers; <C>approval_id</C> names the vote</>,
     'Wait, then call run again with the same id and the same operation',
   ],
   [
@@ -143,7 +143,7 @@ const WHERE: React.ReactNode[][] = [
     'the main balance: NEAR on the account and tokens inside NEAR Intents',
     'a confidential balance; a venue’s trading account (Hyperliquid, Polymarket); a balance kept for limit orders; NEAR for gas',
   ],
-  ['Signed by', 'the agent and the enclave', 'the enclave, within the policy'],
+  ['Signed by', 'the agent and the enclave, within the wallet contract’s policy', 'the enclave, within the working account’s policy'],
   ['Asked for with', 'a request signed by the agent’s key', 'the wallet’s API key'],
 ];
 
@@ -162,16 +162,16 @@ const COMPROMISE: React.ReactNode[][] = [
   ],
   [
     'The agent’s machine',
-    'The agent’s key. Every operation still passes the enclave’s policy; the owner freezes the wallet, sets up another agent on another account and moves the assets there. Under a lock the owner cannot lift that freeze alone: the approvers’ quorum lifts it with a policy write that carries unfreeze, and the assets move after that',
+    'The agent’s key. Every operation still passes the enclave’s policy; the owner freezes both policies (the wallet contract’s freeze is the one that stops moves made with the agent’s key, the working account’s stops the working account), sets up another agent on another account and moves the assets there. Under a lock the owner cannot lift a freeze alone: each policy’s approvers lift its own freeze with a policy write that carries unfreeze and that policy’s policy_of, and the assets move after that',
   ],
-  ['A prompt injection into the agent', 'An operation request, which the enclave judges by the policy'],
+  ['A prompt injection into the agent', 'An operation request, which the enclave judges by the wallet contract’s policy'],
   [
     'A setup link',
-    'For a wallet with no wallet contract yet, the right to name one once, within 24 hours, and only as the 0s address of a fresh wallet contract on an approved build, the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. A holder who finishes first with a 0s contract of their own agent key acts as the agent, within the owner’s policy, until the owner finishes a new setup. The link ends when the setup is finished. A wallet that has a wallet contract is not moved by a link alone: its setup needs the owner’s signature of the hand-over. The owner’s signature is sealed with X-Wing (ML-KEM-768 and X25519) and opens with the agent’s one-time key alone',
+    'For a wallet with no wallet contract yet, the right to name one once, within 24 hours, and only as the 0s address of a fresh wallet contract on an approved build, the owner account or a sub-account of it, which nobody but the owner can make; the account is taken only when its pair holds this wallet’s enclave key. A holder who finishes first with a 0s contract of their own agent key acts as the agent, within the wallet contract’s policy, until the owner finishes a new setup. The link ends when the setup is finished. A wallet that has a wallet contract is not moved by a link alone: its setup needs the owner’s signature of the hand-over. The owner’s signature is sealed with X-Wing (ML-KEM-768 and X25519) and opens with the agent’s one-time key alone',
   ],
   [
     'The owner account’s key',
-    'The agent’s key, by the setup’s signature. Under a lock: what the policy allows as it stands. A policy change, lifting the owner’s freeze and an exit need the approvers, and the owner’s account is not one of them. An approver account that holds the owner’s key votes with the thief. The owner freezes at once; the thief can freeze again, which leaves the funds safe but stuck. If the thief removes the owner’s keys first, there is no brake. Without a lock the owner’s key is the whole authority',
+    'The agent’s key, by the setup’s signature. Under a lock of both policies: what the wallet contract’s policy allows as it stands; with the working account’s policy unlocked, also the working account’s balance and what the wallet contract’s policy lets move there per period. A policy change, lifting the owner’s freeze and an exit need the approvers, and the owner’s account is not one of them. An approver account that holds the owner’s key votes with the thief. The owner freezes both policies at once; the thief can freeze again, which leaves the funds safe but stuck. If the thief removes the owner’s keys first, there is no brake. Without a lock the owner’s key is the whole authority',
   ],
   [
     'An access key of the wallet contract’s account, where the owner kept one',
@@ -183,7 +183,7 @@ const COMPROMISE: React.ReactNode[][] = [
   ],
   [
     'A quantum computer',
-    'The enclave’s key, through the master, whose root is NEAR MPC’s BLS12-381 key derivation; and the Ed25519 key of the owner account. Not the agent’s key or its signatures: ML-DSA-65. No move out of a wallet contract on an account with no access key, while the owner’s agent-key signature has not leaked. With the agent’s key as well, the owner’s policy is no barrier',
+    'The enclave’s key, through the master, whose root is NEAR MPC’s BLS12-381 key derivation; and the Ed25519 key of the owner account. Not the agent’s key or its signatures: ML-DSA-65. No move out of a wallet contract on an account with no access key, while the owner’s agent-key signature has not leaked. With the agent’s key as well, the wallet contract’s policy is no barrier',
   ],
 ];
 
@@ -211,7 +211,8 @@ export default function OnChainCustodyPage() {
         </a>
         . The wallet contract executes a request only under two ML-DSA-65 signatures (the standard{' '}
         <C>wallet-two-key-ml-dsa-65</C>): one by the agent&rsquo;s own key and one by a key held in OutLayer&rsquo;s Intel TDX
-        enclave, which signs only an operation the owner&rsquo;s policy allows.
+        enclave, which signs only an operation the wallet contract&rsquo;s own policy allows. The agent&rsquo;s working account is
+        judged by the working account&rsquo;s policy.
       </p>
       <p className="text-muted-foreground mb-8">
         ML-DSA-65 (NIST FIPS 204) is a post-quantum signature scheme, verified by NEAR itself. Every move out of an agent&rsquo;s
@@ -341,9 +342,14 @@ const setup = await openSetup(options);
           </li>
           <li>Hands the agent the signature and the key that made it, sealed with X-Wing (ML-KEM-768 and X25519) to the agent&rsquo;s one-time key, the one whose hash is in the link. OutLayer carries them sealed and cannot open them, and records the agent&rsquo;s public key.</li>
           <li>
-            Stores a policy for the wallet in <Link href="/wallet/manage" className="text-accent-text hover:underline">Wallets</Link>.
-            Until a policy is stored the agent can already use the wallet contract for everything it does, so set the policy before
-            you fund it. Once one is stored, the enclave signs only what it allows, and only under a policy the owner account stored.
+            Stores the agent&rsquo;s two policies in <Link href="/wallet/manage" className="text-accent-text hover:underline">Wallets</Link>,
+            in one transaction (<a href="#policies" className="text-accent-text hover:underline">The two policies</a>), when the
+            agent gets money. At the start the agent holds no money and you are not asked: until the wallet contract&rsquo;s policy is
+            stored, the built-in default judges it, which allows every operation but a call to the intents contract. The site says
+            so where the setup ends and where the wallet contract is funded. Once the wallet contract&rsquo;s policy is stored, the
+            enclave signs only what it allows, and only if the wallet&rsquo;s exit owner stored it: stored by any other account,
+            every operation of the wallet contract answers <C>403 policy_denied</C>. The working account&rsquo;s policy is enforced
+            whoever stored it.
           </li>
         </ol>
         <p className="text-foreground mb-2">
@@ -403,7 +409,7 @@ if (collected === null) {
       <section id="operation" className="mb-10 scroll-mt-4">
         <AnchorHeading id="operation">Run an operation</AnchorHeading>
         <p className="text-foreground mb-4">
-          The agent asks for an operation in the words every wallet uses. The enclave judges it by the owner&rsquo;s policy and, if it
+          The agent asks for an operation in the words every wallet uses. The enclave judges it by the wallet contract&rsquo;s own policy and, if it
           passes, builds the wallet contract&rsquo;s request and signs its half. The agent checks that the request is the operation it
           asked for, signs its half last, and the working account relays both to the wallet contract and pays the gas.
         </p>
@@ -460,16 +466,91 @@ if (state.status === 'pending_approval') {
         <Table head={[<C key="h">status</C>, 'Meaning', 'What the agent does']} rows={STATUSES} />
       </section>
 
+      <section id="policies" className="mb-10 scroll-mt-4">
+        <AnchorHeading id="policies">The two policies</AnchorHeading>
+        <p className="text-foreground mb-4">
+          An agent with a wallet contract has two policies, both yours, each stored on chain under its own key:
+        </p>
+        <ul className="list-disc list-inside text-foreground space-y-2 mb-4">
+          <li>
+            <strong>The wallet contract&rsquo;s policy</strong> governs what OutLayer co-signs from the wallet contract. Its limits
+            are what may leave the contract in a period, a move to the agent&rsquo;s working account included.
+          </li>
+          <li>
+            <strong>The working account&rsquo;s policy</strong> governs what OutLayer signs for the working account alone: everything
+            the agent does with its API key.
+          </li>
+        </ul>
+        <p className="text-foreground mb-4">
+          Each has its own limits and its own counters, approvers, lock and freeze, and nothing links the two: freezing or locking
+          one leaves the other as it was, and keeping them in step is yours to do. On{' '}
+          <Link href="/wallet/manage" className="text-accent-text hover:underline">Wallets</Link> the agent&rsquo;s policy page shows
+          both and stores them in one transaction, both or neither. It writes the same approvers, threshold and lock into both, and the
+          freeze on Wallets freezes and unfreezes both at once. A locked policy&rsquo;s change waits for its approvers; a vote is for
+          one policy and releases nothing under the other. The wallet contract&rsquo;s policy may let money move to several
+          accounts, several hot wallets; each of them is judged by its own policy.
+        </p>
+        <p className="text-foreground mb-2">What the protected start (&ldquo;Basic protection&rdquo;) allows:</p>
+        <ul className="list-disc list-inside text-foreground space-y-2 mb-4">
+          <li>
+            <strong>The wallet contract</strong> pays only you and the working account, as a transfer, a withdrawal or a transfer
+            inside NEAR Intents on NEAR: no other chain, no contract call, no other capability, and only tokens you give a limit.
+            Nothing is outside its limits.
+          </li>
+          <li>
+            <strong>The working account</strong> pays only you, the wallet contract, its own account and the addresses you add, as a
+            transfer, a withdrawal or a transfer inside NEAR Intents, and by a withdrawal to another chain: no contract call, every other capability off, and only tokens you
+            give a limit. The wallet contract is exempt: money the agent returns to it is outside the working account&rsquo;s limits,
+            and still held to its token list.
+          </li>
+        </ul>
+        <ul className="list-disc list-inside text-foreground space-y-2">
+          <li>
+            <strong>Taking money out is limited by the wallet contract&rsquo;s policy.</strong> The agent takes out what a piece of work
+            needs, within the wallet contract&rsquo;s limits.
+          </li>
+          <li>
+            <strong>Returning it is never stopped by the working account&rsquo;s daily limit</strong> while the wallet contract is
+            exempt there: NEAR, and tokens inside NEAR Intents, go back whatever the agent spent that day. The return is still held
+            to the working account&rsquo;s token list: under the protected start, NEAR and the tokens with a limit row; a token
+            without one cannot be returned until you add a row.
+          </li>
+          <li>
+            <strong>How a token went out decides how it comes back.</strong> A token the agent takes from the wallet contract into
+            NEAR Intents (<C>intents_transfer</C> to the working account) goes back with <C>intents_transfer</C>, outside the
+            working account&rsquo;s limits while the wallet contract is exempt. A token taken out onto the working account&rsquo;s
+            NEAR account (<C>withdraw</C>) goes back only by an <C>ft_transfer</C> call on the token&rsquo;s contract: the call&rsquo;s
+            receiver is the token contract, not the wallet contract, so it is counted in the working account&rsquo;s limits and needs
+            the working account&rsquo;s policy to allow calls, which the protected start does not. If the agent&rsquo;s work needs a
+            token on its NEAR account, allow &ldquo;Call contracts&rdquo; in the working account&rsquo;s policy, with the token&rsquo;s
+            contract on its address list; otherwise the token stays on the working account. The agent is told to take a token it will
+            return with <C>intents_transfer</C>.
+          </li>
+          <li>
+            <strong>Set both when the agent gets money.</strong> A wallet contract with no policy of its own is judged by the
+            built-in default, whatever the working account&rsquo;s policy says: every operation but a call to the intents contract.
+            At the start the agent holds no money and you are not asked; the site says so where the setup ends and where the wallet
+            contract is funded.
+          </li>
+          <li>
+            <strong>Keep both locked or neither.</strong> The site locks both together. If one is changed by other means so that only
+            the wallet contract&rsquo;s policy is locked, a stolen owner key rewrites the working account&rsquo;s policy at once and
+            reaches the working account&rsquo;s balance plus what the wallet contract&rsquo;s policy lets move there per period.
+          </li>
+        </ul>
+      </section>
+
       <section id="approvals" className="mb-10 scroll-mt-4">
         <AnchorHeading id="approvals">Approvals</AnchorHeading>
         <ul className="list-disc list-inside text-foreground space-y-2">
           <li>
-            The policy&rsquo;s approval rules apply to a wallet contract&rsquo;s operation as they do to the same kind of operation of
-            any wallet. An operation that needs approvers is answered <C>pending_approval</C> with <C>approval_id</C>; the vote lives
-            24 hours, and the agent asks again within them or the operation is closed.
+            The wallet contract&rsquo;s policy&rsquo;s approval rules apply to a wallet contract&rsquo;s operation as any policy&rsquo;s
+            apply to the same kind of operation of a wallet, and its approvers decide it. An operation that needs approvers is
+            answered <C>pending_approval</C> with <C>approval_id</C>; the vote lives 24 hours, and the agent asks again within them or
+            the operation is closed.
           </li>
           <li>
-            The policy&rsquo;s <C>webhook_url</C> receives <C>approval_needed</C> with <C>operation_id</C> (the agent&rsquo;s id),{' '}
+            The wallet contract&rsquo;s policy&rsquo;s <C>webhook_url</C> receives <C>approval_needed</C> with <C>operation_id</C> (the agent&rsquo;s id),{' '}
             <C>approval_id</C>, <C>type</C> (<C>wallet_contract</C>) and <C>required</C>.
           </li>
           <li>
@@ -483,8 +564,8 @@ if (state.status === 'pending_approval') {
         <AnchorHeading id="limits">Limits and usage</AnchorHeading>
         <ul className="list-disc list-inside text-foreground space-y-2">
           <li>
-            <strong>The limits are the wallet&rsquo;s.</strong> The policy&rsquo;s limits count one set of counters for the working
-            account and the wallet contract together.
+            <strong>Each policy counts its own.</strong> An operation of the wallet contract, a move to the working account included,
+            counts against the wallet contract&rsquo;s limits; what the working account does counts against its own policy&rsquo;s.
           </li>
           <li>
             <strong>Usage is counted when the request is prepared</strong>, with the answer that hands out the enclave&rsquo;s half. It
@@ -507,10 +588,19 @@ if (state.status === 'pending_approval') {
             has one prepared request at a time, so that is one request at most.
           </li>
           <li>
-            <strong>Two freezes.</strong> <C>freeze_wallet</C> on the policy contract is the owner&rsquo;s instant brake: one
-            transaction from the owner account. <C>unfreeze_wallet</C> lifts it, except under a lock: then only a policy write
-            filed with <C>&quot;unfreeze&quot;: true</C> on <C>sign-policy</C> and approved by the quorum lifts it, and the lock
-            stays. A freeze moves the policy&rsquo;s version on, which voids every policy signature made before it, and votes on
+            <strong>Each policy has its own freeze.</strong> <C>freeze_wallet</C> freezes the entry it names. The wallet
+            contract&rsquo;s entry (<C>contract_policy_pubkey</C>) stops what leaves the wallet contract; the agent&rsquo;s entry stops
+            the working account. Freezing one leaves the other running. The freeze on{' '}
+            <Link href="/wallet/manage" className="text-accent-text hover:underline">Wallets</Link> freezes both in one transaction;
+            from anywhere else, send one <C>freeze_wallet</C> action per key in one transaction. If the agent&rsquo;s key may have
+            leaked, the wallet contract&rsquo;s entry is the one that stops moves made with that key. The same holds for a lock: each
+            policy is locked or unlocked on its own; the site sets both together.
+          </li>
+          <li>
+            <strong>Two freezes of one policy.</strong> <C>freeze_wallet</C> on the policy contract is the owner&rsquo;s instant
+            brake: one transaction from the owner account. <C>unfreeze_wallet</C> lifts it, except under a lock: then only a policy
+            write filed with <C>&quot;unfreeze&quot;: true</C> and that policy&rsquo;s <C>policy_of</C> on <C>sign-policy</C> and
+            approved by that policy&rsquo;s quorum lifts it, and the lock stays. A freeze moves the policy&rsquo;s version on, which voids every policy signature made before it, and votes on
             a change are bound to the state of the policy on chain, so any later write or freeze voids them. The policy&rsquo;s
             own <C>frozen</C> is part of the policy: under a lock, setting or clearing it needs the quorum. The account that
             stores a lock is never among its approvers. While either freeze holds, nothing is prepared (
@@ -595,14 +685,14 @@ if (state.status === 'pending_approval') {
         <h4 className="text-lg font-semibold mt-4 mb-2">The owner&rsquo;s key is stolen: without a lock, with a lock, and what a delay would add</h4>
         <ul className="list-disc list-inside text-foreground space-y-2 mb-4">
           <li>
-            <strong>Without a lock</strong> the owner&rsquo;s key is the whole authority over the policy: one transaction replaces
-            it. The lock is the owner&rsquo;s choice, because it needs approvers who are not the owner and cannot be undone without
+            <strong>Without a lock</strong> the owner&rsquo;s key is the whole authority over both policies: one transaction
+            replaces them. The lock is the owner&rsquo;s choice, because it needs approvers who are not the owner and cannot be undone without
             them: a policy locked under approvers who are gone stays locked, and a freeze under it stays.
           </li>
           <li>
-            <strong>With a lock</strong> a change of the policy, its unlock, its delete, lifting the owner&rsquo;s freeze and the
-            owner&rsquo;s exit need the approvers&rsquo; quorum, and the owner&rsquo;s account has no vote. The owner freezes in one
-            transaction; the stolen key gets what the policy allows until the freeze lands. The approvers must be keys the
+            <strong>With a lock</strong> a change of a policy, its unlock, its delete, lifting the owner&rsquo;s freeze and the
+            owner&rsquo;s exit need the approvers&rsquo; quorum, and the owner&rsquo;s account has no vote. The owner freezes both policies in one
+            transaction; the stolen key gets what the two policies allow until the freeze lands. The approvers must be keys the
             owner&rsquo;s key does not reach, which nothing checks. The thief can freeze again, which leaves the funds safe but
             stuck. A thief who removes the owner&rsquo;s keys first leaves no brake. A wallet contract on the owner&rsquo;s own
             account is under that account&rsquo;s keys.
@@ -650,7 +740,7 @@ if (state.status === 'pending_approval') {
         <p className="text-foreground">
           The enclave&rsquo;s key is an ML-DSA-65 key too, but its seed comes from a master whose root is NEAR MPC&rsquo;s key
           derivation on BLS12-381, which a quantum computer computes. Against a quantum attacker who also holds the agent&rsquo;s
-          key, the owner&rsquo;s policy is therefore no barrier. The owner account&rsquo;s own Ed25519 key stores the policy and
+          key, the wallet contract&rsquo;s policy is therefore no barrier. The owner account&rsquo;s own Ed25519 key stores both policies and
           starts an exit, as on every NEAR account.
         </p>
       </section>

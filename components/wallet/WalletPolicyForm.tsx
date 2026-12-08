@@ -14,7 +14,6 @@ import {
 import { AuthorizedKeysSection } from './AuthorizedKeysSection';
 import { RefundAddressesSection } from './RefundAddressesSection';
 import { TokenLimitsSection, type PolicyToken } from './TokenLimitsSection';
-import { HotWalletCap, RecipientRulesSection } from './RecipientRulesSection';
 
 const FIELD =
   'w-full max-w-xl rounded-md border border-border-strong px-3 py-2 text-sm outline-none focus:border-accent focus:ring-1 focus:ring-accent';
@@ -35,10 +34,12 @@ export interface WalletPolicyFormProps {
   onDropBrowserKey?: (drop: boolean) => void;
   /** A wallet contract's agent: its API keys sit under Advanced, not among the steps. */
   keysInAdvanced?: boolean;
-  /** The agent's wallet contract, when it has one: the limits step then says what may move from it to the working account. */
+  /** The policy's API keys are edited in another form of the page: none here. */
+  noKeys?: boolean;
+  /** How the address list tags `walletAccount`. */
+  walletTag?: string;
+  /** The agent's wallet contract, when it has one: the site puts it outside the limits, which Advanced does not count as a change. */
   walletContract?: string | null;
-  /** Whether the policy has approvers, so a limit can ask instead of refusing. */
-  canAsk?: boolean;
   /** The "When must it ask you first?" section: its state is the page's. */
   approval: ReactNode;
   /** The raw JSON editor, in a fold of its own under the form. */
@@ -125,8 +126,9 @@ export function WalletPolicyForm({
   browserKeyDropped,
   onDropBrowserKey,
   keysInAdvanced,
+  noKeys = false,
+  walletTag = 'this wallet',
   walletContract,
-  canAsk = false,
   approval,
   jsonEditor,
 }: WalletPolicyFormProps) {
@@ -161,7 +163,7 @@ export function WalletPolicyForm({
     if (!list.some((a) => sameAddress(a, address))) update({ addresses: [...list, address].join(', ') });
   };
   const tagOf = (address: string): string | null =>
-    ownerAccount && sameAddress(address, ownerAccount) ? 'you' : walletAccount && sameAddress(address, walletAccount) ? 'this wallet' : null;
+    ownerAccount && sameAddress(address, ownerAccount) ? 'you' : walletAccount && sameAddress(address, walletAccount) ? walletTag : null;
 
   const types = policyForm.transaction_types.split(',').map((t) => t.trim()).filter(Boolean);
   const hasTypeRule = policyForm.transaction_types.trim() !== '';
@@ -178,8 +180,8 @@ export function WalletPolicyForm({
     policyForm.max_per_hour !== '',
     policyForm.webhook_url !== '',
     policyForm.refund_addresses.length > 0,
-    // The rows the limits step writes for a wallet contract are not Advanced's.
-    policyForm.recipients.some((r) => r.address !== walletContract && r.address !== walletAccount),
+    // The wallet contract outside the limits is the site's start, not a change.
+    policyForm.exempt_addresses.split(',').some((a) => a.trim() && !(walletContract && sameAddress(a, walletContract))),
   ].filter(Boolean).length;
 
   return (
@@ -337,18 +339,6 @@ export function WalletPolicyForm({
               </span>
             </span>
           </label>
-          {walletContract && walletAccount && (
-            <div className="mt-4">
-              <HotWalletCap
-                form={policyForm}
-                onChange={onChange}
-                workingAccount={walletAccount}
-                contract={walletContract}
-                tokens={tokens}
-                canAsk={canAsk}
-              />
-            </div>
-          )}
         </Section>
 
         <Section
@@ -481,7 +471,7 @@ export function WalletPolicyForm({
           </div>
         </Section>
 
-        {!keysInAdvanced && (
+        {!keysInAdvanced && !noKeys && (
           <Section step={5} title="Which keys run the wallet?" hint={keysHint}>
             {keys}
           </Section>
@@ -495,17 +485,19 @@ export function WalletPolicyForm({
         <div className="grid items-start gap-x-10 gap-y-8 border-t border-border p-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
           <div>
             <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
-              Addresses with terms of their own
-              <InfoHint text="An address can be left out of the limits, given limits of its own, or both; past its own limits a payment is refused or waits for your approval. The address must also be on the address list." />
+              Not counted in the limits
+              <InfoHint text="A transfer, intents withdrawal or intents transfer on NEAR to these accounts is outside the limits, the hourly count and the approvals — the way money returns to the wallet contract. A withdrawal to another chain and a contract call are counted. Each must also be on the address list." />
             </h3>
-            <RecipientRulesSection
-              rows={policyForm.recipients}
-              onChange={(recipients) => update({ recipients })}
-              tokens={tokens}
-              canAsk={canAsk}
+            <input
+              type="text"
+              aria-label="Addresses not counted in the limits"
+              value={policyForm.exempt_addresses}
+              onChange={(e) => update({ exempt_addresses: e.target.value })}
+              placeholder="0s…, owner.near"
+              className={`${FIELD} font-mono`}
             />
           </div>
-          {keysInAdvanced && (
+          {keysInAdvanced && !noKeys && (
             <div>
               <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
                 API keys

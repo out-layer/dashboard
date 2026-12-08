@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { AgentChip } from '@/components/ui/agent-chip';
 import { useInbox } from '@/contexts/InboxContext';
 import { OwnerSignIn } from '@/components/wallet/OwnerSignIn';
-import { ownerWallets, type OwnerWallets } from '@/lib/owner-wallets';
+import { ownerWallets, type OwnerWallet, type OwnerWallets } from '@/lib/owner-wallets';
 import { AgentMoney } from '@/components/wallet/AgentMoney';
 
 /**
@@ -64,7 +64,12 @@ export function OwnerWalletsSection({ coordinatorUrl, account }: { coordinatorUr
             <li key={w.wallet_id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm">
               <span className="min-w-0 space-y-1">
                 {w.wallet_contract && w.account ? (
-                  <AgentMoney contract={w.wallet_contract} gasAccount={w.account} />
+                  <AgentMoney
+                    contract={w.wallet_contract}
+                    gasAccount={w.account}
+                    contractPolicy={w.contract_policy}
+                    policiesHref={w.current ? `/wallet?owner_wallet=${encodeURIComponent(w.wallet_id)}` : undefined}
+                  />
                 ) : (
                   w.account && (
                     <span className="block">
@@ -73,12 +78,18 @@ export function OwnerWalletsSection({ coordinatorUrl, account }: { coordinatorUr
                   )
                 )}
                 <span className="block text-xs text-muted-foreground">
-                  {w.current ? (w.policy ? 'Policy stored' : 'No policy yet: the agent can move everything it holds') : `Generation ${w.generation}: left with its keys`}
+                  {policyState(w)}
                 </span>
               </span>
               {w.current && (
                 <Link href={`/wallet?owner_wallet=${encodeURIComponent(w.wallet_id)}`} className="text-accent-text hover:underline">
-                  {w.policy ? 'Open the policy' : 'Set the policy'}
+                  {w.wallet_contract
+                    ? w.policy && w.contract_policy
+                      ? 'Open the policies'
+                      : 'Set the policies'
+                    : w.policy
+                      ? 'Open the policy'
+                      : 'Set the policy'}
                 </Link>
               )}
             </li>
@@ -87,4 +98,14 @@ export function OwnerWalletsSection({ coordinatorUrl, account }: { coordinatorUr
       )}
     </section>
   );
+}
+
+/** What the owner's list says of a wallet's policies: an agent with a wallet contract has two. */
+function policyState(w: OwnerWallet): string {
+  if (!w.current) return `Generation ${w.generation}: left with its keys`;
+  if (!w.wallet_contract) return w.policy ? 'Policy stored' : 'No policy yet: the agent can move everything it holds';
+  if (w.policy && w.contract_policy) return 'Both policies stored: the wallet contract’s and the working account’s';
+  if (w.contract_policy) return 'The wallet contract’s policy stored; the working account has none yet and pays anyone';
+  if (w.policy) return 'The working account’s policy stored; the wallet contract has none yet: OutLayer co-signs every operation but a call to the intents contract';
+  return 'No policy yet: the agent can move everything it holds';
 }

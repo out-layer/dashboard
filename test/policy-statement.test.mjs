@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { checkOpAgainstHash } from '../lib/approval-hash.ts';
+import { COORDINATOR, api, base64, body, bytesOfHex, chain, documentOf, hex, keystoreStates, unbase64, vector, voteHash, withFetch } from './helpers.mjs';
 import {
   POLICY_STATEMENT_TAG,
   PolicyLockDisagreement,
@@ -32,51 +33,12 @@ import {
   verifyPolicyStatement,
 } from '../lib/wallet-policy.ts';
 
-// The keystore's own vector (`keystore-worker/src/fixtures/policy_statement_vector.json`), byte for byte.
-const vector = JSON.parse(readFileSync(new URL('./fixtures/policy-statement.json', import.meta.url), 'utf8'));
 const stated = {
   policy_json: vector.policy_json,
   keystore_public_key: vector.public_key,
   policy_statement_signature: vector.signature,
   policy_hash: vector.policy_hash,
 };
-
-const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-const bytesOfHex = (text) => Uint8Array.from(text.match(/../g), (pair) => Number.parseInt(pair, 16));
-const base64 = (bytes) => btoa(String.fromCharCode(...bytes));
-const unbase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-
-/** The keystore's vote hash of a policy: SHA-256 of its JSON with every object's keys sorted, compact (test-only). */
-const canonical = (value) =>
-  Array.isArray(value)
-    ? value.map(canonical)
-    : value && typeof value === 'object'
-      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]))
-      : value;
-const voteHash = (policyJson) => hex(sha256(new TextEncoder().encode(JSON.stringify(canonical(JSON.parse(policyJson))))));
-
-/** The keystore of the vector (a test-only key): its statement for a ciphertext and a plaintext. */
-async function keystoreStates(encryptedBase64, policyJson, { wallet = vector.wallet, dao = vector.dao } = {}) {
-  const pkcs8 = bytesOfHex(`302e020100300506032b657004220420${vector.secret_seed}`);
-  const key = await globalThis.crypto.subtle.importKey('pkcs8', pkcs8, 'Ed25519', false, ['sign']);
-  const vote = voteHash(policyJson);
-  const text = policyStatement(dao, wallet, hex(sha256(unbase64(encryptedBase64))), hex(sha256(new TextEncoder().encode(policyJson))), vote);
-  const signature = await globalThis.crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(text));
-  return { policy_json: policyJson, keystore_public_key: vector.public_key, policy_statement_signature: hex(new Uint8Array(signature)), policy_hash: vote };
-}
-
-/** The page's own view calls: the DAO answers `approved`, the contract answers `policy`; what was asked is recorded. */
-function chain({ approved = true, policy = null } = {}) {
-  const asked = [];
-  const viewMethod = async (params) => {
-    asked.push(params);
-    if (params.method === 'is_keystore_approved') return approved;
-    if (params.method === 'get_wallet_policy') return policy;
-    if (params.method === 'estimate_wallet_policy_cost') return '7';
-    throw new Error(`the chain is not asked for ${params.method}`);
-  };
-  return { asked, viewMethod };
-}
 
 const expectation = (viewMethod, over = {}) => ({
   daoId: vector.dao,
@@ -207,20 +169,6 @@ const built = {
   capabilities: { evm_sign: { allowed: false } },
   authorized_key_hashes: ['ab'.repeat(32)],
 };
-/** `encrypt-policy`'s document for `built`, as the coordinator serialises it. */
-const documentOf = (policy, over = {}) =>
-  JSON.stringify({
-    version: 1,
-    frozen: false,
-    rules: policy.rules ?? null,
-    approval: policy.approval ?? null,
-    capabilities: policy.capabilities ?? null,
-    webhook_url: policy.webhook_url ?? null,
-    authorized_key_hashes: policy.authorized_key_hashes ?? null,
-    refund_addresses: policy.refund_addresses ?? null,
-    ...over,
-  });
-
 test('the plaintext is the policy the page built, as encrypt-policy stores it', () => {
   assert.doesNotThrow(() => assertPolicyIsTheOneBuilt(documentOf(built), built));
   // the members in another order are the same document
@@ -299,35 +247,12 @@ test("the policy's own freeze is stored as the page sends it, and held to it", (
 
 // ── A write is prepared only for a ciphertext that verified ──────────────────
 
-const COORDINATOR = 'https://api.test';
 const WALLET_HEX = vector.wallet.slice('ed25519:'.length);
 const CIPHERTEXT = base64(Uint8Array.from({ length: 80 }, (_, i) => (i * 11 + 5) & 255));
 const OTHER_CIPHERTEXT = base64(Uint8Array.from({ length: 80 }, (_, i) => (i * 13 + 1) & 255));
 
-/** The API as `fetch`: `answers` by route; the requests made are recorded. */
-function api(answers) {
-  const asked = [];
-  const fetch = async (url, init) => {
-    const route = String(url).slice(COORDINATOR.length);
-    asked.push({ route, body: init?.body ? JSON.parse(init.body) : null });
-    const answer = answers[route];
-    if (!answer) throw new Error(`the API is not asked for ${route}`);
-    return new Response(JSON.stringify(typeof answer === 'function' ? await answer(JSON.parse(init.body)) : answer));
-  };
-  return { asked, fetch };
-}
-
-async function withFetch(fetch, run) {
-  const before = globalThis.fetch;
-  globalThis.fetch = fetch;
-  try {
-    return await run();
-  } finally {
-    globalThis.fetch = before;
-  }
-}
-
 const signedAnswer = {
+  policy_of: 'agent',
   signature_hex: 'ee'.repeat(64),
   public_key_hex: WALLET_HEX,
   version: 1,
@@ -346,6 +271,7 @@ const prepare = (viewMethod, policy = built, chainRead = NO_POLICY, unfreeze = f
     coordinatorUrl: COORDINATOR,
     credential: { bearer: 'wk_test' },
     walletId: 'wallet-1',
+    policyOf: 'agent',
     policyJsonText: JSON.stringify(policy),
     contractId: 'outlayer.testnet',
     callerAccountId: 'alice.testnet',
@@ -364,12 +290,14 @@ test('a write is prepared with the ciphertext the keystore stated for the policy
   assert.deepEqual(result, {
     pending: false,
     prepared: {
+      policyOf: 'agent',
       write: { walletPubkey: vector.wallet, encryptedData: CIPHERTEXT, walletSignature: 'ee'.repeat(64), version: 1, locked: false, unfreeze: false, validUntil: 2_000_000_000 },
       depositYocto: '7',
     },
   });
   assert.deepEqual(asked.map((a) => a.route), ['/wallet/v1/encrypt-policy', '/wallet/v1/sign-policy']);
-  assert.deepEqual(asked[1].body, { encrypted_data: CIPHERTEXT, caller: 'alice.testnet', unfreeze: false });
+  assert.deepEqual(asked[0].body.policy_of, 'agent');
+  assert.deepEqual(asked[1].body, { encrypted_data: CIPHERTEXT, caller: 'alice.testnet', unfreeze: false, policy_of: 'agent' });
   // the keystore's key was asked of the DAO before anything was signed for
   assert.equal(views[0].method, 'is_keystore_approved');
 });
@@ -398,8 +326,8 @@ test('a write is refused, with nothing asked to be signed, when the API answers 
     ['another ciphertext under the right statement', { encrypted_base64: OTHER_CIPHERTEXT, ...(await keystoreStates(CIPHERTEXT, documentOf(built))) }, /Do not go on/],
     // the statement of another wallet's policy
     ['a ciphertext of another wallet', { encrypted_base64: CIPHERTEXT, ...(await keystoreStates(CIPHERTEXT, documentOf(built), { wallet: `ed25519:${'ab'.repeat(32)}` })) }, /Do not go on/],
-    ['a statement the API signed itself', { encrypted_base64: CIPHERTEXT, policy_json: documentOf(built), keystore_public_key: `ed25519:${'1'.repeat(32)}`, policy_statement_signature: 'ab'.repeat(64) }, /Do not go on/],
-    ['no statement', { encrypted_base64: CIPHERTEXT, wallet_pubkey: 'wallet-1', policy_hash: 'ab'.repeat(32) }, /Do not go on/],
+    ['a statement the API signed itself', { policy_of: 'agent', encrypted_base64: CIPHERTEXT, policy_json: documentOf(built), keystore_public_key: `ed25519:${'1'.repeat(32)}`, policy_statement_signature: 'ab'.repeat(64) }, /Do not go on/],
+    ['no statement', { policy_of: 'agent', encrypted_base64: CIPHERTEXT, wallet_pubkey: 'wallet-1', policy_hash: 'ab'.repeat(32) }, /Do not go on/],
     ['no ciphertext', await keystoreStates(CIPHERTEXT, documentOf(built)), /no ciphertext/],
   ];
   for (const [name, encrypted, why] of cases) {
@@ -421,12 +349,13 @@ test('a write is refused, with nothing asked to be signed, when the API answers 
 
 test('a change its approvers released is taken only with the ciphertext that was verified when it was filed', async () => {
   const honest = { encrypted_base64: CIPHERTEXT, ...(await keystoreStates(CIPHERTEXT, documentOf(built))) };
-  const pending = { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: voteHash(documentOf(built)), unfreeze: true } };
+  const pending = { policy_of: 'agent', status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: voteHash(documentOf(built)), unfreeze: true } };
   const filing = api({ '/wallet/v1/encrypt-policy': honest, '/wallet/v1/sign-policy': pending });
   const filed = await withFetch(filing.fetch, () => prepare(chain().viewMethod, built, { ...LOCKED, frozen: true }, true));
   // the filed change carries the plaintext the keystore stated: the page shows it as what will be stored
   assert.deepEqual(filed, {
     pending: true,
+    policyOf: 'agent',
     approvalId: 'a-1',
     requestId: 'r-1',
     requiredApprovals: 2,
@@ -447,6 +376,7 @@ test('a change its approvers released is taken only with the ciphertext that was
         credential: { bearer: 'wk_test' },
         requestId: filed.requestId,
         contractId: 'outlayer.testnet',
+        policyOf: filed.policyOf,
         walletPubkey: filed.walletPubkey,
         encryptedData: filed.encryptedData,
         unfreeze: filed.unfreeze,
@@ -455,6 +385,7 @@ test('a change its approvers released is taken only with the ciphertext that was
     );
   const ready = await pickUp({ wallet_pubkey: vector.wallet, encrypted_data: CIPHERTEXT });
   assert.equal(ready.status, 'ready');
+  assert.equal(ready.prepared.policyOf, 'agent');
   assert.deepEqual(ready.prepared.write, { walletPubkey: vector.wallet, encryptedData: CIPHERTEXT, walletSignature: 'ee'.repeat(64), version: 4, locked: true, unfreeze: true, validUntil: 2_000_000_000 });
 
   for (const swapped of [
@@ -471,7 +402,7 @@ test('a change its approvers released is taken only with the ciphertext that was
 
 test('a change that waits for approvers is refused unless the chain holds the policy locked', async () => {
   const honest = { encrypted_base64: CIPHERTEXT, ...(await keystoreStates(CIPHERTEXT, documentOf(built))) };
-  const pending = { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: voteHash(documentOf(built)) } };
+  const pending = { policy_of: 'agent', status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: voteHash(documentOf(built)) } };
   for (const [name, chainRead, held] of [
     ['no policy on chain', NO_POLICY, /holds no policy for this wallet/],
     ['a policy that is not locked', UNLOCKED, /holds a policy that is not locked/],
@@ -500,7 +431,7 @@ test("a stored policy is read from the page's own view of the contract, under th
   const policy = await withFetch(fetch, () => read(viewMethod));
   // the members the document holds as null are left out
   assert.deepEqual(policy, { version: 1, frozen: false, ...built });
-  assert.deepEqual(asked, [{ route: '/wallet/v1/open-policy', body: { encrypted_data: CIPHERTEXT } }]);
+  assert.deepEqual(asked, [{ route: '/wallet/v1/open-policy', body: { encrypted_data: CIPHERTEXT, policy_of: 'agent' } }]);
   assert.deepEqual(views.map((v) => [v.contractId, v.method]), [
     ['outlayer.testnet', 'get_wallet_policy'],
     [vector.dao, 'is_keystore_approved'],
@@ -519,8 +450,8 @@ test('a stored policy is not shown when the API answers a plaintext that is not 
   for (const [name, answer] of [
     // truly stated by the keystore, for another ciphertext of this wallet
     ['the plaintext of another ciphertext', await keystoreStates(OTHER_CIPHERTEXT, documentOf(shown))],
-    ['a plaintext with no statement', { policy_json: documentOf(shown) }],
-    ['a policy as an object, with no plaintext', { wallet_id: 'wallet-1', rules: shown.rules }],
+    ['a plaintext with no statement', { policy_of: 'agent', policy_json: documentOf(shown) }],
+    ['a policy as an object, with no plaintext', { policy_of: 'agent', wallet_id: 'wallet-1', rules: shown.rules }],
   ]) {
     const { fetch } = api({ '/wallet/v1/open-policy': answer });
     await assert.rejects(withFetch(fetch, () => read(chain({ policy: onChain }).viewMethod)), /Do not go on/, name);
@@ -600,7 +531,6 @@ test('a chain that cannot be read blocks the form instead of offering a first st
 
 const LIB = readFileSync(new URL('../lib/wallet-policy.ts', import.meta.url), 'utf8');
 const WALLET_PAGE = readFileSync(new URL('../app/wallet/page.tsx', import.meta.url), 'utf8');
-const body = (source, from, to) => source.slice(source.indexOf(from), source.indexOf(to, source.indexOf(from)));
 
 test('the ciphertext is verified while the write is prepared, and the click opens the wallet before it waits on anything', () => {
   const prepareBody = body(LIB, 'export async function preparePolicyWrite(', '\n}\n');
@@ -610,10 +540,11 @@ test('the ciphertext is verified while the write is prepared, and the click open
   assert.ok(verifyAt >= 0 && verifyAt < builtAt && builtAt < signAt, 'the statement, then the plaintext, then the signature is asked for');
   assert.ok(!/signAndSendTransaction/.test(prepareBody), 'preparing opens a wallet');
 
-  const store = body(LIB, 'export async function storePreparedPolicy(', '\n}\n');
-  assert.ok(!/\bawait\b/.test(store.slice(0, store.indexOf('signAndSendTransaction')).replace(/await\s*$/, '')), 'an await precedes the wallet in storePreparedPolicy');
+  const store = body(LIB, 'export async function storePreparedPolicies(', '\n}\n');
+  assert.ok(!/\bawait\b/.test(store.slice(0, store.indexOf('signAndSendTransaction({')).replace(/await\s*$/, '')), 'an await precedes the wallet in storePreparedPolicies');
   const handleStore = body(WALLET_PAGE, 'const handleStore = ', 'signAndSendTransaction,');
-  assert.ok(!/\bawait\b/.test(handleStore.replace(/await storePreparedPolicy\(\{[\s\S]*$/, '')), 'an await precedes the wallet in handleStore');
+  assert.ok(handleStore.includes('await storePreparedPolicies({'), 'the store is not one storePreparedPolicies');
+  assert.ok(!/\bawait\b/.test(handleStore.replace(/await storePreparedPolicies\(\{[\s\S]*$/, '')), 'an await precedes the wallet in handleStore');
 });
 
 test('the members of the document are checked before encrypt-policy is asked, and the plaintext after', () => {
@@ -661,7 +592,9 @@ test('the pages show a stored policy only as the chain holds it', () => {
   }
   // a filed change is shown as the text it stores, and the form is closed while it waits
   const pendingView = body(WALLET_PAGE, 'if (pendingWrite) {', '\n  }\n');
-  assert.ok(pendingView.includes('prettyPolicy(pendingWrite.policyJson)'), 'the filed change does not show the policy text it stores');
+  assert.ok(pendingView.includes('<PendingChange\n          filed={pendingWrite}'), 'the filed change does not show the policy text it stores');
+  const parts = readFileSync(new URL('../components/wallet/PolicyPageParts.tsx', import.meta.url), 'utf8');
+  assert.ok(body(parts, 'export function PendingChange(', '\n}\n').includes('{prettyPolicy(filed.policyJson)}'));
   assert.ok(!pendingView.includes('<WalletPolicyForm'), 'the filed change is shown beside an editable form');
   // a disagreement on the lock stops the page as a blocked read does
   const prepareCatch = body(WALLET_PAGE, 'const runPrepare = ', '\n  }, [');
@@ -713,8 +646,8 @@ test('a write is refused when sign-policy hashed another policy than the keystor
   for (const [name, answer, chainRead] of [
     ['a signature over another hash', { ...signedAnswer, policy_hash: other }, NO_POLICY],
     ['a signature naming no hash', { ...signedAnswer, policy_hash: undefined }, NO_POLICY],
-    ['a wait over another hash', { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: other } }, LOCKED],
-    ['a wait naming no hash', { status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2 }, LOCKED],
+    ['a wait over another hash', { policy_of: 'agent', status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2, request_data: { policy_hash: other } }, LOCKED],
+    ['a wait naming no hash', { policy_of: 'agent', status: 'pending_approval', approval_id: 'a-1', request_id: 'r-1', required_approvals: 2 }, LOCKED],
   ]) {
     const { fetch } = api({ '/wallet/v1/encrypt-policy': honest, '/wallet/v1/sign-policy': answer });
     await assert.rejects(withFetch(fetch, () => prepare(chain().viewMethod, built, chainRead)), /hashed another policy than the one the keystore stated/, name);

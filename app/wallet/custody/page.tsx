@@ -752,9 +752,10 @@ function Inner({ token, to, linkError }: { token: string | null; to: string | nu
             onGive={giveKey}
           />
         )}
-        {stage === 'ready' && finished && (
+        {stage === 'ready' && finished && setup && (
           <ReadyScreen
             account={finished}
+            walletId={setup.wallet_id}
             copied={copied}
             onCopy={copyAddress}
             howItWorks={

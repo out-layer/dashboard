@@ -13,8 +13,22 @@ const near = (yocto: bigint) => (Number(yocto / BigInt(1e20)) / 10_000).toString
  * agent and holds its money, most of it inside NEAR Intents, so no single
  * balance is shown for it. The account that pays the gas of its moves is one
  * line under it, with its NEAR and the level to keep.
+ *
+ * Beside the link that funds the contract: whether the contract has a policy
+ * (`contractPolicy`, `null` when unknown, and then nothing is said), and the
+ * page that stores both policies (`policiesHref`, none on that page itself).
  */
-export function AgentMoney({ contract, gasAccount }: { contract: string; gasAccount: string }) {
+export function AgentMoney({
+  contract,
+  gasAccount,
+  contractPolicy = null,
+  policiesHref,
+}: {
+  contract: string;
+  gasAccount: string;
+  contractPolicy?: boolean | null;
+  policiesHref?: string;
+}) {
   const { rpcUrl } = useNearWallet();
   const [gas, setGas] = useState<bigint | null>(null);
 
@@ -38,6 +52,19 @@ export function AgentMoney({ contract, gasAccount }: { contract: string; gasAcco
           Fund
         </Link>
       </span>
+      {contractPolicy === false && (
+        <span className="block text-xs text-warning">
+          The wallet contract has no policy yet: OutLayer co-signs every operation but a call to the intents contract.
+          {policiesHref && (
+            <>
+              {' '}
+              <Link href={policiesHref} className="text-accent-text hover:underline">
+                Set both policies
+              </Link>
+            </>
+          )}
+        </span>
+      )}
       <span className={`block text-xs ${low ? 'text-warning' : 'text-muted-foreground'}`}>
         Gas{gas !== null ? ` ${near(gas)} NEAR` : ''} — pays for the agent&apos;s moves on chain; keep {near(GAS_KEEP_YOCTO)} NEAR
         {low ? ', it is running low' : ''}.{' '}

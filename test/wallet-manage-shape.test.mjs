@@ -8,15 +8,11 @@ import { getAllWalletKeys, getWalletKey, maskedWalletKey, removeWalletKey, saveW
 const page = readFileSync(new URL('../app/wallet/manage/page.tsx', import.meta.url), 'utf8');
 
 test('freeze, unfreeze and removal run from the dialog\'s confirmation alone', () => {
-  for (const handler of ['handleFreeze', 'handleUnfreeze', 'handleRemovePolicy']) {
-    const calls = [...page.matchAll(new RegExp(`await ${handler}\\(`, 'g'))].length;
-    const anywhere = [...page.matchAll(new RegExp(`(?<!const )${handler}\\(`, 'g'))].length;
-    assert.equal(calls, 1, `${handler} is awaited once`);
-    assert.equal(anywhere, 1, `${handler} is called nowhere but confirmAction`);
-  }
-  const confirm = page.slice(page.indexOf('const confirmAction = async () => {'), page.indexOf('/** Get the API key for a wallet'));
-  assert.match(confirm, /await handleRemovePolicy\(walletPubkey\)/);
-  assert.match(page, /onConfirm=\{\(\) => void confirmAction\(\)\}/);
+  assert.equal([...page.matchAll(/signAndSendTransaction\(/g)].length, 1, 'the wallet opens from more than one place');
+  assert.equal([...page.matchAll(/(?<!const )runAction\(/g)].length, 1, 'runAction is called from more than the dialog');
+  const run = page.slice(page.indexOf('const runAction = async () => {'), page.indexOf('/** Get the API key for a wallet'));
+  assert.ok(run.includes('const { action, targets } = confirming;') && run.includes('await signAndSendTransaction({'), 'the action is not the one the dialog described');
+  assert.match(page, /onConfirm=\{\(\) => void runAction\(\)\}/);
   // The removal says that the registration key works again, before anything is signed.
   assert.match(page, /the key the wallet was registered with works again/);
   assert.match(page, /'delete_wallet_policy'/);

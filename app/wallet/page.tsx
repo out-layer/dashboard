@@ -6,40 +6,31 @@ import Link from 'next/link';
 import { useNearWallet } from '@/contexts/NearWalletContext';
 import { getCoordinatorApiUrl } from '@/lib/api';
 import { saveWalletKey, getWalletKey, removeWalletKey, walletsSavedForKey } from '@/lib/wallet-keys';
-import { untilShown } from '@/lib/payment-key-landing';
+import { untilShown, type Landing } from '@/lib/payment-key-landing';
 import {
   preparePolicyWrite,
   prepareApprovedPolicy,
-  storePreparedPolicy,
+  storePreparedPolicies,
   preparedWriteIsFresh,
   readVerifiedPolicy,
   credentialHeaders,
   type WalletCredential,
   readChainPolicy,
-  holdsWrite,
   notStoredReason,
   PolicyLockDisagreement,
   parsePolicyResponse,
-  parseApproverLine,
-  timeRestrictionProblems,
-  tokenLimitsProblems,
-  recipientsProblems,
   protectedAgentPolicy,
   summarizePolicy,
   withAddresses,
   addressProblem,
-  addressList,
   DEFAULT_POLICY,
-  approvalWithStored,
-  buildAutoUpTo,
-  parseAutoUpTo,
-  autoUpToProblems,
-  AUTO_WINDOWS,
-  NATIVE_TOKEN_KEY,
-  NO_AUTO_APPROVAL,
-  type AutoApproval,
-  type AutoWindow,
-  type Approver,
+  DEFAULT_APPROVAL_SETTINGS,
+  approvalSettingsOf,
+  approvalSettingsProblem,
+  buildApproval,
+  policyFormProblem,
+  depositNear,
+  type ApprovalSettings,
   type ChainPolicy,
   type PolicyForm,
   type PreparedPolicyWrite,
@@ -51,7 +42,6 @@ import { usePolicyForm } from '@/hooks/usePolicyForm';
 import { PageHeader } from '@/components/ui/page-header';
 import { RequireWallet } from '@/components/ui/require-wallet';
 import { OwnerSignIn } from '@/components/wallet/OwnerSignIn';
-import { AgentMoney } from '@/components/wallet/AgentMoney';
 import { ownerWallets } from '@/lib/owner-wallets';
 import { useInbox } from '@/contexts/InboxContext';
 import { AgentChip } from '@/components/ui/agent-chip';
@@ -61,13 +51,24 @@ import { SkillUrlBox } from '@/components/ui/skill-url-box';
 import { InfoHint } from '@/components/ui/info-hint';
 import { WalletPolicyForm } from '@/components/wallet/WalletPolicyForm';
 import { PolicyJsonEditor } from '@/components/wallet/PolicyJsonEditor';
-import { AmountInput, policyTokensFromCatalog, type PolicyToken } from '@/components/wallet/TokenLimitsSection';
-
-const AUTO_WINDOW_LABELS: Record<AutoWindow, string> = { hourly: 'per hour', daily: 'per day', monthly: 'per month' };
+import { ApprovalSection, AskUnlisted } from '@/components/wallet/ApprovalSection';
+import { ContractAgentPolicies } from '@/components/wallet/ContractAgentPolicies';
+import {
+  AddRequestNotice,
+  CheckVotesButton,
+  InertCapabilities,
+  PendingChange,
+  PolicyLoading,
+  PolicySummaryList,
+  SponsorNote,
+  StartPicker,
+  TransactionFold,
+  type AddRequest,
+  type StartKind,
+} from '@/components/wallet/PolicyPageParts';
+import { policyTokensFromCatalog, type PolicyToken } from '@/components/wallet/TokenLimitsSection';
 
 const SKILL_URL = 'https://skills.outlayer.ai/agent-custody/SKILL.md';
-const FIELD =
-  'w-full max-w-xl rounded-md border border-border-strong px-3 py-2 text-sm outline-none focus:border-accent focus:ring-1 focus:ring-accent';
 
 interface WalletInfo {
   wallet_id: string;
@@ -76,64 +77,10 @@ interface WalletInfo {
   vault_id?: string | null;
   /** The wallet's wallet contract (on-chain custody), when it has one: where the agent's money is. */
   contract?: string | null;
+  /** The key the wallet contract's policy is stored under, `ed25519:<hex>`: named with the contract. */
+  contractPolicyPubkey?: string | null;
   /** The owner whose exit the wallet's keys leave by, when it has one. */
   exit_owner?: { account_id: string; generation: number } | null;
-}
-
-/**
- * Largest approver set a policy may declare.
- *
- * Mirrors `MAX_APPROVAL_VOTES` in the keystore (`keystore-worker/src/api.rs`), which caps how
- * many votes one signing request may carry: verifying a vote costs a NEP-413 signature check, so
- * an uncapped ballot is CPU a caller can spend on our behalf. A policy with more approvers than
- * this is not merely discouraged — its threshold could never be met, because the votes would not
- * fit in the request. The on-chain contract does not enforce this, so it is checked here, where
- * the policy is written, rather than at the first signature that needs approval.
- */
-const MAX_APPROVERS = 16;
-
-/**
- * Every type the engine holds to the approval threshold. A type missing here
- * could not be excluded in the form, and an exclusion set through the API
- * would be dropped on the next save.
- */
-const APPROVAL_TYPES = [
-  ['transfer', 'Send NEAR'],
-  ['intents_withdraw', 'Withdraw on NEAR'],
-  ['intents_transfer', 'Pay inside NEAR Intents'],
-  ['cross_chain_withdraw', 'Send to other chains'],
-  ['call', 'Contract calls'],
-  ['delete', 'Delete the wallet account'],
-  ['intents_swap', 'Swaps'],
-  ['limit_order', 'Limit orders'],
-  ['payment_check', 'Payment links'],
-] as const;
-const ALL_APPROVAL_TYPES: readonly string[] = APPROVAL_TYPES.map(([type]) => type);
-const DEFAULT_APPROVAL_TYPES = ALL_APPROVAL_TYPES.filter((t) => t !== 'intents_swap');
-
-/** A storage deposit in NEAR, rounded up to four decimals. */
-function depositNear(yocto: string): string {
-  const unit = BigInt('100000000000000000000'); // 1e20 yocto = 0.0001 NEAR
-  const tenThousandths = (BigInt(yocto) + unit - BigInt(1)) / unit;
-  return (Number(tenThousandths) / 10000).toString();
-}
-
-/** Count the approvers a policy would declare: the primary one plus each non-empty extra line. */
-function countApprovers(primaryOwner: string, additional: string): number {
-  const extra = additional
-    .split('\n')
-    .filter((line) => line.split(',')[0]?.trim())
-    .length;
-  return (primaryOwner ? 1 : 0) + extra;
-}
-
-/** A policy's plaintext, laid out to be read; shown as it is when it is not JSON. */
-function prettyPolicy(text: string): string {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return text;
-  }
 }
 
 /** What `/wallet/new` left for this page about a sponsor code it redeemed. */
@@ -254,16 +201,6 @@ function AgentPolicyGate() {
   return <AgentPolicy key={apiKey} apiKey={apiKey} credential={{ bearer: apiKey }} />;
 }
 
-type AddRequest = {
-  /** Addresses the link asked for that went onto the list. */
-  added: string[];
-  /** Asked for, already on the list. */
-  present: string[];
-  /** Asked for, not addresses. */
-  invalid: string[];
-  mode: PolicyForm['address_mode'];
-};
-
 function AgentPolicy({
   apiKey,
   credential: given,
@@ -306,7 +243,7 @@ function AgentPolicy({
   const [stored, setStored] = useState(false);
   const [addRequest, setAddRequest] = useState<AddRequest | null>(null);
   /** How a wallet with no policy starts: the protected form, or an open one. */
-  const [start, setStart] = useState<'protected' | 'custom'>('protected');
+  const [start, setStart] = useState<StartKind>('protected');
 
   // The owner is the account that sends `store_wallet_policy`: the contract
   // takes it from the transaction, so it is the connected wallet and nothing
@@ -353,15 +290,14 @@ function AgentPolicy({
   const [unconfirmedKey, setUnconfirmedKey] = useState<string | null>(null);
 
   // Approval
-  const [requireApproval, setRequireApproval] = useState(false);
-  const [approvalRequired, setApprovalRequired] = useState('1');
-  const [additionalApprovers, setAdditionalApprovers] = useState('');
   /**
-   * `approval.locked`: the policy is changed only with the approvers' quorum.
-   * The owner alone can set it; clearing it is a write like any other and
-   * waits for the votes.
+   * The approval block as edited: the second factor, its types and amounts,
+   * the approvers and `approval.locked` — the policy is changed only with the
+   * approvers' quorum. The owner alone can set the lock; clearing it is a
+   * write like any other and waits for the votes.
    */
-  const [lockPolicy, setLockPolicy] = useState(false);
+  const [approvalSettings, setApprovalSettings] = useState<ApprovalSettings>(DEFAULT_APPROVAL_SETTINGS);
+  const { require: requireApproval, locked: lockPolicy, auto, autoSeveral } = approvalSettings;
   /**
    * The policy's own `frozen`: while on, the wallet starts no operation. Unlike the
    * contract's freeze it is part of the policy, so on a locked policy setting
@@ -375,15 +311,6 @@ function AgentPolicy({
   const [pickingUp, setPickingUp] = useState(false);
   /** The approvers' released write, read and priced: one click from the chain. */
   const [approvedPrepared, setApprovedPrepared] = useState<PreparedPolicyWrite | null>(null);
-  /** The key the stored policy pins the owner's own vote to, kept across a save. */
-  const [ownerPubkey, setOwnerPubkey] = useState<string | undefined>(undefined);
-  const [approvalTypes, setApprovalTypes] = useState<Set<string>>(new Set(DEFAULT_APPROVAL_TYPES));
-  /** Exclusions the stored policy carries for types this form has no checkbox for: kept as stored. */
-  const [otherExcluded, setOtherExcluded] = useState<string[]>([]);
-  /** `approval.auto_up_to`: what leaves in a window without asking. */
-  const [auto, setAuto] = useState<AutoApproval>(NO_AUTO_APPROVAL);
-  /** A stored threshold over several windows: the form has one, so it is kept as stored and not edited. */
-  const [autoSeveral, setAutoSeveral] = useState<Record<string, unknown> | null>(null);
   /** Capabilities stored as allowed that the stored type rule refuses: shown off, and said so. */
   const [inertCapabilities, setInertCapabilities] = useState<string[]>([]);
 
@@ -404,40 +331,18 @@ function AgentPolicy({
     augmentPolicy: useCallback((built: Record<string, unknown>) => {
       const base = policyFrozen ? { ...built, frozen: true } : built;
       if (!requireApproval) return base;
-      // A lock guards against the owner's own key, so under one the owner is no approver.
-      const approvers: Approver[] = lockPolicy
-        ? []
-        : [ownerPubkey ? { id: owner, role: 'admin', pubkey: ownerPubkey } : { id: owner, role: 'admin' }];
-      for (const line of additionalApprovers.split('\n')) {
-        const approver = parseApproverLine(line);
-        if (approver) approvers.push(approver);
-      }
-      const excluded_types = [...ALL_APPROVAL_TYPES.filter((t) => !approvalTypes.has(t)), ...otherExcluded];
-      const auto_up_to = autoSeveral ?? buildAutoUpTo(auto);
-      return {
-        ...base,
-        approval: approvalWithStored(
-          {
-            threshold: { required: parseInt(approvalRequired, 10) || 1 },
-            ...(excluded_types.length > 0 ? { excluded_types } : {}),
-            approvers,
-            ...(lockPolicy ? { locked: true } : {}),
-            ...(auto_up_to ? { auto_up_to } : {}),
-          },
-          storedPolicy?.approval,
-        ),
-      };
-    }, [policyFrozen, requireApproval, approvalRequired, additionalApprovers, owner, ownerPubkey, approvalTypes, otherExcluded, lockPolicy, storedPolicy, auto, autoSeveral]),
+      return { ...base, approval: buildApproval(approvalSettings, owner, storedPolicy?.approval) };
+    }, [policyFrozen, requireApproval, approvalSettings, owner, storedPolicy]),
   });
 
   /** The form a wallet with no policy opens with. */
   const startingForm = useCallback(
-    (kind: 'protected' | 'custom', address: string, catalog: PolicyToken[] | null, contract?: string | null): PolicyForm => {
+    (kind: StartKind, address: string, catalog: PolicyToken[] | null): PolicyForm => {
       if (kind === 'custom') return DEFAULT_POLICY;
       // The catalog is 1Click's, which lists mainnet assets: on testnet its USDC
       // is no token of this network, and the protected start opens NEAR alone.
       const usdc = network === 'mainnet' ? (catalog ?? []).find((t) => t.symbol === 'USDC' && t.chain.split(', ').includes('near')) : undefined;
-      return protectedAgentPolicy({ ownerAccount: owner, walletAccount: address, tokens: usdc ? [usdc.key] : [], walletContract: contract });
+      return protectedAgentPolicy({ ownerAccount: owner, walletAccount: address, tokens: usdc ? [usdc.key] : [] });
     },
     [owner, network],
   );
@@ -496,6 +401,7 @@ function AgentPolicy({
             address: wallet.account,
             vault_id: null,
             contract: wallet.wallet_contract,
+            contractPolicyPubkey: wallet.contract_policy_pubkey,
             exit_owner: { account_id: listed.account, generation: wallet.generation },
           };
         } else {
@@ -515,6 +421,7 @@ function AgentPolicy({
             address: data.address,
             vault_id: data.vault_id ?? null,
             contract,
+            contractPolicyPubkey: typeof contractData?.contract_policy_pubkey === 'string' ? contractData.contract_policy_pubkey : null,
             exit_owner: data.exit_owner ?? null,
           };
           // This browser saved the key for a wallet: the API must name that wallet.
@@ -526,6 +433,21 @@ function AgentPolicy({
           }
         }
         const catalog = tokensResp && tokensResp.ok ? policyTokensFromCatalog(await tokensResp.json().catch(() => null)) : null;
+
+        // An agent with a wallet contract has two policies, read and stored by
+        // their own view: the contract's and the working account's.
+        if (info.contract) {
+          if (!/^ed25519:[0-9a-f]{64}$/.test(info.contractPolicyPubkey ?? '')) {
+            throw new Error(
+              `The API named the wallet contract ${info.contract} without the key its policy is stored under. Nothing is shown and nothing can be stored: reload the page.`,
+            );
+          }
+          if (cancelled) return;
+          setWalletInfo(info);
+          setTokens(catalog);
+          setSponsorNote(takeSponsorNote(info.address));
+          return;
+        }
 
         // What the chain holds, through this page's own RPC: whose policy it is,
         // its ciphertext and whether it is locked.
@@ -542,7 +464,7 @@ function AgentPolicy({
           setExistingPolicy(null);
         } else if (onChain.status === 'none') {
           setExistingPolicy(false);
-          setPolicyForm(applyRequested(startingForm('protected', info.address, catalog, info.contract)));
+          setPolicyForm(applyRequested(startingForm('protected', info.address, catalog)));
         } else {
           setExistingPolicy(true);
           // The policy shown is the one the chain holds: its ciphertext from
@@ -566,23 +488,7 @@ function AgentPolicy({
             setPolicyFrozen(policy.frozen === true);
             setPolicyForm(applyRequested(parsed.form));
             setInertCapabilities(parsed.inertCapabilities);
-            setRequireApproval(Boolean(parsed.approval));
-            if (parsed.approval) {
-              setApprovalRequired(parsed.approval.required);
-              // The owner is the primary approver, written by the form itself:
-              // its line leaves the textarea, and its pinned key (if any) is kept.
-              const lines = parsed.approval.approvers.split('\n');
-              setOwnerPubkey(lines.map(parseApproverLine).find((a) => a?.id === owner)?.pubkey);
-              setAdditionalApprovers(lines.filter((line) => parseApproverLine(line)?.id !== owner).join('\n'));
-              const storedApproval = (policy.approval ?? {}) as { excluded_types?: string[]; locked?: unknown; auto_up_to?: unknown };
-              const excluded = storedApproval.excluded_types || [];
-              setApprovalTypes(new Set(ALL_APPROVAL_TYPES.filter((t) => !excluded.includes(t))));
-              setOtherExcluded(excluded.filter((t) => !ALL_APPROVAL_TYPES.includes(t)));
-              setLockPolicy(Boolean(storedApproval.locked));
-              const storedAuto = parseAutoUpTo(storedApproval.auto_up_to);
-              setAuto(storedAuto.auto);
-              setAutoSeveral(storedAuto.several);
-            }
+            setApprovalSettings(approvalSettingsOf(policy, owner));
           }
         }
 
@@ -623,40 +529,13 @@ function AgentPolicy({
     [tokens],
   );
   const summary = useMemo(
-    () => summarizePolicy(policyForm, { approval: requireApproval, tokenLabel, auto: autoSeveral ? null : auto, autoKept: Boolean(autoSeveral), walletContract: walletInfo?.contract }),
-    [policyForm, requireApproval, tokenLabel, auto, autoSeveral, walletInfo?.contract],
+    () => summarizePolicy(policyForm, { approval: requireApproval, tokenLabel, auto: autoSeveral ? null : auto, autoKept: Boolean(autoSeveral) }),
+    [policyForm, requireApproval, tokenLabel, auto, autoSeveral],
   );
 
   /** Why the form cannot be stored as it stands, or `null`. */
-  const policyProblem: string | null = (() => {
-    // The keystore refuses a signing request carrying more than MAX_APPROVERS
-    // votes, so a larger set could never reach its threshold.
-    if (requireApproval && countApprovers(owner, additionalApprovers) > MAX_APPROVERS) {
-      return (
-        `Too many approvers: ${countApprovers(owner, additionalApprovers)} (limit ${MAX_APPROVERS}, including you). ` +
-        `A signing request cannot carry more votes than that, so a larger set could never reach its threshold.`
-      );
-    }
-    if (!jsonEdited) {
-      if (requireApproval && !autoSeveral) {
-        const autoProblems = autoUpToProblems(auto);
-        if (autoProblems.length > 0) return autoProblems.join(' ');
-      }
-      if (policyForm.ask_unlisted && policyForm.address_mode === 'whitelist' && !requireApproval) {
-        return 'Asking about a new address needs the second factor on: there is nobody to ask.';
-      }
-      const limitProblems = tokenLimitsProblems(policyForm.token_limits);
-      if (limitProblems.length > 0) return limitProblems.join(' ');
-      const recipientProblems = recipientsProblems(policyForm, requireApproval);
-      if (recipientProblems.length > 0) return recipientProblems.join(' ');
-      const timeProblems = timeRestrictionProblems(policyForm);
-      if (timeProblems.length > 0) return timeProblems.join(' ');
-      if (policyForm.address_mode === 'whitelist' && addressList(policyForm).length === 0) {
-        return 'The address list is empty: the wallet could pay no one, you included.';
-      }
-    }
-    return null;
-  })();
+  const policyProblem: string | null =
+    approvalSettingsProblem(approvalSettings, owner, !jsonEdited) ?? (jsonEdited ? null : policyFormProblem(policyForm, requireApproval));
 
   /** Whether this change lifts the contract's freeze: asked, on a locked wallet the contract holds frozen. */
   const unfreezeAsked = liftFreeze && chain?.status === 'owned' && chain.locked && chain.frozen;
@@ -683,6 +562,7 @@ function AgentPolicy({
         coordinatorUrl,
         credential,
         walletId: walletInfo.wallet_id,
+        policyOf: 'agent',
         policyJsonText: jsonText,
         contractId,
         // The connected wallet sends the transaction, so it is the account the
@@ -730,38 +610,40 @@ function AgentPolicy({
     setError(null);
     setNotice(null);
     setSubmitting(true);
+    let landed: Landing<ChainPolicy[]>;
     try {
-      await storePreparedPolicy({
+      // Stored means the chain holds this ciphertext under this account: only
+      // then is the key kept in this browser and shown for the agent.
+      landed = await storePreparedPolicies({
         coordinatorUrl,
         walletId: walletInfo.wallet_id,
         contractId,
-        prepared: write,
+        writes: [write],
         signAndSendTransaction,
+        owner: sentBy,
+        viewMethod,
+        current: () => accountNow.current === sentBy,
+        wait: untilShown,
+        sent: () => setNotice('The transaction was sent. Waiting for its block to be final…'),
       });
     } catch (err) {
       // A refused wallet, or a transaction that failed, leaves the prepared write where it was.
+      setNotice(null);
       setError((err as Error).message);
       setSubmitting(false);
       return;
     }
-    setNotice('The transaction was sent. Waiting for its block to be final…');
     try {
-      // Stored means the chain holds this ciphertext under this account: only
-      // then is the key kept in this browser and shown for the agent.
-      const landed = await untilShown({
-        read: () => readChainPolicy({ contractId, walletPubkey: write.write.walletPubkey, owner: sentBy, viewMethod }),
-        shows: (onChain) => holdsWrite(onChain, write.write),
-        current: () => accountNow.current === sentBy,
-      });
       setNotice(null);
       if (landed.kind === 'left') return;
       if (landed.kind !== 'shown') {
         // The wallet reported no failure, so the transaction may still land:
         // what was prepared stays, and a key this write adds stays on screen.
-        if (landed.kind === 'not_shown') setChain(landed.state);
+        const unseen = landed.kind === 'unread' ? landed : ({ kind: 'not_shown', state: landed.state[0] } as const);
+        if (unseen.kind === 'not_shown') setChain(unseen.state);
         setUnconfirmedKey(nextBrowserKey);
         setError(
-          `The transaction was sent, but the chain does not show this policy yet: ${notStoredReason(landed)}. ` +
+          `The transaction was sent, but the chain does not show this policy yet: ${notStoredReason(unseen)}. ` +
             'Nothing was saved in this browser. ' +
             (nextBrowserKey ? 'Copy the new key below before you reload: it is shown only here. ' : '') +
             'Reload the page in a minute to see what the chain holds.',
@@ -772,7 +654,7 @@ function AgentPolicy({
       setApprovedPrepared(null);
       setPendingWrite(null);
       setUnconfirmedKey(null);
-      setChain(landed.state);
+      setChain(landed.state[0]);
       if (dropBrowserKey && !nextBrowserKey) {
         // The policy no longer names this browser's key: forget it here as well.
         removeWalletKey(write.write.walletPubkey);
@@ -800,6 +682,7 @@ function AgentPolicy({
         credential,
         requestId: pendingWrite.requestId,
         contractId,
+        policyOf: pendingWrite.policyOf,
         walletPubkey: pendingWrite.walletPubkey,
         encryptedData: pendingWrite.encryptedData,
         unfreeze: pendingWrite.unfreeze,
@@ -820,24 +703,14 @@ function AgentPolicy({
     }
   };
 
-  const chooseStart = (kind: 'protected' | 'custom') => {
+  const chooseStart = (kind: StartKind) => {
     if (!walletInfo || kind === start) return;
     setStart(kind);
     setJsonEdited(false);
-    setPolicyForm(applyRequested(startingForm(kind, walletInfo.address, tokens, walletInfo.contract)));
+    setPolicyForm(applyRequested(startingForm(kind, walletInfo.address, tokens)));
   };
 
-  if (loading) {
-    return (
-      <div className="w-full">
-        <PageHeader {...HEADER} />
-        <div className="flex items-center gap-3 text-sm text-muted-foreground">
-          <span className="h-5 w-5 animate-spin rounded-full border-b-2 border-accent" />
-          Reading the wallet and its policy…
-        </div>
-      </div>
-    );
-  }
+  if (loading) return <PolicyLoading header={HEADER} text="Reading the wallet and its policy…" />;
   if (!walletInfo) {
     return (
       <div className="w-full">
@@ -846,6 +719,25 @@ function AgentPolicy({
           <p className="text-sm text-destructive-text">{error ?? 'The wallet could not be read.'}</p>
         </div>
       </div>
+    );
+  }
+
+  if (walletInfo.contract && walletInfo.contractPolicyPubkey) {
+    return (
+      <ContractAgentPolicies
+        apiKey={apiKey}
+        credential={credential}
+        wallet={{
+          walletId: walletInfo.wallet_id,
+          address: walletInfo.address,
+          contract: walletInfo.contract,
+          contractPolicyPubkey: walletInfo.contractPolicyPubkey,
+          vaultId: walletInfo.vault_id ?? null,
+          exitOwner: walletInfo.exit_owner ?? null,
+        }}
+        tokens={tokens}
+        sponsorNote={sponsorNote}
+      />
     );
   }
 
@@ -905,16 +797,7 @@ function AgentPolicy({
           <section className="rounded-lg border border-border bg-card p-4 sm:p-5">
             <h2 className="text-sm font-semibold text-foreground">The policy is on chain</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              {walletInfo.contract ? (
-                <>
-                  The agent <AgentChip account={walletInfo.contract} className="font-mono" /> now moves only what the policy permits.
-                  Its money lives in this wallet contract alone: send funds there, and to its gas account only gas.
-                </>
-              ) : (
-                <>
-                  <AgentChip account={walletInfo.address} className="font-mono" /> now signs only what the policy permits.
-                </>
-              )}{' '}
+              <AgentChip account={walletInfo.address} className="font-mono" /> now signs only what the policy permits.{' '}
               You, <span className="font-mono">{owner}</span>, are its owner.
             </p>
             <ul className="mt-3 space-y-1 text-sm text-foreground">
@@ -926,8 +809,8 @@ function AgentPolicy({
               </ul>
             )}
             <div className="mt-4 flex flex-wrap gap-x-4 gap-y-2 text-sm">
-              <Link href={`/wallet/fund?to=${encodeURIComponent(walletInfo.contract ?? walletInfo.address)}`} className="text-accent-text hover:underline">
-                {walletInfo.contract ? 'Fund the wallet contract' : 'Fund the wallet'}
+              <Link href={`/wallet/fund?to=${encodeURIComponent(walletInfo.address)}`} className="text-accent-text hover:underline">
+                Fund the wallet
               </Link>
               <button type="button" onClick={() => setStored(false)} className="text-accent-text hover:underline">
                 Change the policy
@@ -970,32 +853,20 @@ function AgentPolicy({
             <p className="text-sm text-info">{notice}</p>
           </div>
         )}
-        <div className="max-w-3xl rounded-md border border-accent/50 bg-card p-4">
-          <p className="mb-2 text-sm text-foreground">
-            The policy on chain is locked: this change (approval{' '}
-            <code className="rounded bg-card-muted px-1">{pendingWrite.approvalId}</code>) needs{' '}
-            {pendingWrite.requiredApprovals} vote(s) of its approvers, given on the{' '}
-            <Link href="/wallet/approvals" className="text-accent-text underline">Approvals</Link> page. Once they have
-            voted, one transaction from your wallet stores the policy below for{' '}
-            <AgentChip account={walletInfo.address} className="font-mono" /> under your account, replacing the current one
-            {pendingWrite.unfreeze && <strong>, and lifts the freeze of the wallet</strong>}.
-          </p>
-          <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-faint-foreground">The policy this change stores</p>
-          <pre className="mt-1 max-h-96 overflow-auto rounded-md border border-border bg-card-muted p-3 font-mono text-xs text-foreground">
-            {prettyPolicy(pendingWrite.policyJson)}
-          </pre>
-          <p className="mt-1 text-xs text-muted-foreground">
-            The text the keystore encrypted and stated for this wallet when the change was filed. It cannot be edited: to
-            store something else, abandon this change and file another.
-          </p>
-          {approvedPrepared && (
-            <p className="mt-3 text-xs text-muted-foreground">
-              Your wallet signs one transaction that stores the approved policy on chain. It holds{' '}
-              {depositNear(approvedPrepared.depositYocto)} NEAR as the policy&apos;s storage, which comes back to you when the policy is deleted.
-            </p>
-          )}
-          <div className="mt-3 flex flex-wrap gap-3">
-            {approvedPrepared ? (
+        <PendingChange
+          filed={pendingWrite}
+          locked="The policy on chain"
+          stated="this wallet"
+          note={
+            approvedPrepared && (
+              <p className="mt-3 text-xs text-muted-foreground">
+                Your wallet signs one transaction that stores the approved policy on chain. It holds{' '}
+                {depositNear(approvedPrepared.depositYocto)} NEAR as the policy&apos;s storage, which comes back to you when the policy is deleted.
+              </p>
+            )
+          }
+          action={
+            approvedPrepared ? (
               <button
                 type="button"
                 onClick={() => handleStore(approvedPrepared)}
@@ -1005,30 +876,21 @@ function AgentPolicy({
                 {submitting ? 'Waiting for your wallet…' : `Sign and store the approved policy${pendingWrite.unfreeze ? ', lifting the freeze' : ''}`}
               </button>
             ) : (
-              <button
-                type="button"
-                onClick={handleCheckVotes}
-                disabled={pickingUp}
-                className="rounded-lg border border-border-strong px-4 py-2 text-sm text-foreground hover:border-accent hover:text-accent-text disabled:opacity-50"
-              >
-                {pickingUp ? 'Checking the votes…' : 'Check the votes'}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setPendingWrite(null);
-                setApprovedPrepared(null);
-                setError(null);
-                setNotice(`The change filed as approval ${pendingWrite.approvalId} was abandoned on this page; nothing was stored. A vote on it stores nothing without your transaction.`);
-              }}
-              disabled={submitting || pickingUp}
-              className="rounded-lg border border-border-strong px-4 py-2 text-sm text-foreground hover:border-accent hover:text-accent-text disabled:opacity-50"
-            >
-              Abandon this change
-            </button>
-          </div>
-        </div>
+              <CheckVotesButton checking={pickingUp} disabled={pickingUp} onClick={handleCheckVotes} />
+            )
+          }
+          onAbandon={() => {
+            setPendingWrite(null);
+            setApprovedPrepared(null);
+            setError(null);
+            setNotice(`The change filed as approval ${pendingWrite.approvalId} was abandoned on this page; nothing was stored. A vote on it stores nothing without your transaction.`);
+          }}
+          abandonDisabled={submitting || pickingUp}
+        >
+          {' '}Once they have voted, one transaction from your wallet stores the policy below for{' '}
+          <AgentChip account={walletInfo.address} className="font-mono" /> under your account, replacing the current one
+          {pendingWrite.unfreeze && <strong>, and lifts the freeze of the wallet</strong>}.
+        </PendingChange>
       </div>
     );
   }
@@ -1038,188 +900,21 @@ function AgentPolicy({
   const approvalRulesLive = network === 'testnet';
 
   const approval = (
-    <div>
-      <label className="flex items-start gap-2 text-sm text-foreground">
-        <input
-          type="checkbox"
-          checked={requireApproval}
-          onChange={(e) => {
-            setRequireApproval(e.target.checked);
-            // Nobody to ask: the switch that asks goes off with the approvers.
-            if (!e.target.checked && policyForm.ask_unlisted) setPolicyForm({ ...policyForm, ask_unlisted: false });
-          }}
-          className="mt-0.5 h-4 w-4 accent-accent"
-        />
-        <span>
-          Ask for my approval: a second factor
-          <span className="block text-xs text-muted-foreground">
-            {requireApproval
-              ? 'Each ticked operation waits until you approve it with your NEAR account on the Approvals page.'
-              : 'Off: the agent acts at once, inside this policy. On: the operations you tick wait for your signature.'}
-          </span>
-        </span>
-      </label>
-      {requireApproval && (
-        <div className="mt-3 space-y-3 pl-6">
-          <div className="grid gap-x-6 gap-y-1 sm:grid-cols-2">
-            {APPROVAL_TYPES.map(([type, label]) => (
-              <label key={type} className="flex items-center gap-2 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  checked={approvalTypes.has(type)}
-                  onChange={() =>
-                    setApprovalTypes((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(type)) next.delete(type);
-                      else next.add(type);
-                      return next;
-                    })
-                  }
-                  className="h-4 w-4 accent-accent"
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-          <p className="text-xs text-faint-foreground">
-            An unticked operation runs without asking. Confidential flows wait whenever approvals are on.
-          </p>
-
-          {approvalRulesLive && (
-          <div>
-            <p className="flex flex-wrap items-center gap-1.5 text-sm text-foreground">
-              Without asking me, up to
-              <InfoHint text="The total the agent may pay in the period before it starts asking. Everything the wallet spent in the period counts, payments you approved included, so after a large approved payment the rest of the period asks. A day is the UTC day, a month the calendar month. It covers three operations: a NEAR transfer from the wallet's account, a withdrawal out of NEAR Intents and a transfer inside NEAR Intents. So a token other than NEAR runs without asking only from the wallet's Intents balance; sent from the wallet's NEAR account it is a contract call, which always asks. NEAR inside Intents is wNEAR, a token of its own: the NEAR row does not cover it. A token left empty always asks, and so do swaps, limit orders, payment links, sends to another chain, contract calls and deleting the account, unless you untick them above. The limits in “How much?” still hold: above a limit is a refusal, approved or not." />
-            </p>
-            {autoSeveral ? (
-              <p className="mt-1 text-xs text-muted-foreground">
-                This policy sets the amount for several periods at once, which this form does not edit. It is kept as
-                stored; change it in the policy JSON below.
-              </p>
-            ) : (
-              <div className="mt-2 space-y-2">
-                {[
-                  { key: NATIVE_TOKEN_KEY, symbol: 'NEAR', decimals: 24 as number | null },
-                  ...[...new Set([...policyForm.token_limits.map((row) => row.token.trim()), ...Object.keys(auto.amounts)])]
-                    .filter((token) => token && token !== '*' && token !== NATIVE_TOKEN_KEY)
-                    .map((token) => {
-                      const label = tokenLabel(token);
-                      return { key: token, symbol: label ? label.symbol : token, decimals: label ? label.decimals : null };
-                    }),
-                ].map((token) => (
-                  <div key={token.key} className="flex max-w-xl items-start gap-2">
-                    <div className="w-40 shrink-0">
-                      <AmountInput
-                        units={auto.amounts[token.key] ?? ''}
-                        decimals={token.decimals ?? 0}
-                        label={`${token.symbol}: without asking, up to`}
-                        placeholder="always ask"
-                        onChange={(units) => setAuto((prev) => ({ ...prev, amounts: { ...prev.amounts, [token.key]: units } }))}
-                      />
-                    </div>
-                    <span className="min-w-0 break-all pt-2 text-sm text-muted-foreground">
-                      {token.symbol}
-                      {token.decimals === null ? ' (minimal units)' : ''}
-                    </span>
-                  </div>
-                ))}
-                <select
-                  value={auto.window}
-                  aria-label="Period the amount is counted over"
-                  onChange={(e) => setAuto((prev) => ({ ...prev, window: e.target.value as AutoWindow }))}
-                  className="rounded-md border border-border-strong bg-card px-3 py-2 text-sm text-foreground"
-                >
-                  {AUTO_WINDOWS.map((w) => (
-                    <option key={w} value={w}>{AUTO_WINDOW_LABELS[w]}</option>
-                  ))}
-                </select>
-                <p className="text-xs text-faint-foreground">
-                  NEAR is NEAR on the wallet&apos;s account. Other tokens, and NEAR inside NEAR Intents (wNEAR), count
-                  only when they leave the Intents balance. A token gets a row here once it has a limit row in “How much?” —
-                  for NEAR inside Intents, add wNEAR there.
-                </p>
-              </div>
-            )}
-          </div>
-          )}
-
-          {approvalRulesLive && policyForm.address_mode === 'whitelist' && (
-            <label className="flex items-start gap-2 text-sm text-foreground">
-              <input
-                type="checkbox"
-                checked={policyForm.ask_unlisted}
-                onChange={(e) => setPolicyForm({ ...policyForm, ask_unlisted: e.target.checked })}
-                className="mt-0.5 h-4 w-4 accent-accent"
-              />
-              <span>
-                <span className="flex flex-wrap items-center gap-1.5">
-                  Ask me about a new address
-                  <InfoHint text="Asked about, when the address is not on the list: a NEAR transfer, a withdrawal, a transfer inside NEAR Intents, a withdrawal to another chain. Always refused for such an address, asking or not: a contract call, deleting the account, a limit order, a storage deposit, a confidential operation. An approval pays the address once and does not put it on the list." />
-                </span>
-                <span className="block text-xs text-muted-foreground">
-                  {policyForm.ask_unlisted
-                    ? 'A transfer or a withdrawal to an address that is not on the list waits for your approval, however small. The limits still refuse above them, and everything else aimed at such an address is still refused.'
-                    : 'Off: every operation aimed at an address that is not on the list is refused.'}
-                </span>
-              </span>
-            </label>
-          )}
-          <details>
-            <summary className="text-xs text-accent-text">More approvers, threshold, lock</summary>
-            <div className="mt-2 space-y-3">
-              <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">Approvals required</label>
-                <input
-                  type="number"
-                  min="1"
-                  value={approvalRequired}
-                  onChange={(e) => setApprovalRequired(e.target.value)}
-                  className={`${FIELD} max-w-[8rem]`}
-                />
-              </div>
-              <div>
-                <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                  Other approvers, one per line: account[, pinned key]
-                  <InfoHint text="You are the first approver, unless the policy is locked: a lock guards against a stolen key of your account, so under one only these approvers vote. Every approver's vote counts the same, and under a lock each of them votes on changes to this policy too. A value starting with ed25519: pins the approver to one key; without it any full-access key of the account votes. A word after the account (admin, signer) is a label kept with the policy; it changes nothing." />
-                </label>
-                <textarea
-                  value={additionalApprovers}
-                  onChange={(e) => setAdditionalApprovers(e.target.value)}
-                  placeholder={'alice.near\nbob.near, ed25519:…'}
-                  rows={3}
-                  spellCheck={false}
-                  className={`${FIELD} font-mono`}
-                />
-              </div>
-              <label className="flex items-start gap-2 text-sm text-foreground">
-                <input
-                  type="checkbox"
-                  checked={lockPolicy}
-                  onChange={(e) => setLockPolicy(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 accent-accent"
-                />
-                <span>
-                  Lock: changes need the approvers&apos; quorum
-                  <span className="block text-xs text-muted-foreground">
-                    Every later change to this policy, unlocking and removing it included, waits for{' '}
-                    {approvalRequired || '1'} of the other approvers: under a lock you are not one of them, so your
-                    account has no vote on changes to this policy (an approver account that holds your key would). You can set this alone; you
-                    cannot undo it alone.
-                    You freeze the wallet alone; under the lock a freeze is lifted by a change the approvers approve,
-                    and the lock stays.
-                  </span>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    Without the lock, the key of your account alone replaces this policy: whoever holds it decides
-                    everything about this wallet. An approver can be a second key of your own on another device (a
-                    Ledger, a passkey on a phone), as long as the key of this account does not reach it.
-                  </span>
-                </span>
-              </label>
-            </div>
-          </details>
-        </div>
-      )}
-    </div>
+    <ApprovalSection
+      settings={approvalSettings}
+      onChange={setApprovalSettings}
+      onRequireOff={() => {
+        if (policyForm.ask_unlisted) setPolicyForm({ ...policyForm, ask_unlisted: false });
+      }}
+      tokenKeys={policyForm.token_limits.map((row) => row.token.trim())}
+      tokenLabel={tokenLabel}
+      live={approvalRulesLive}
+      askUnlisted={
+        approvalRulesLive && policyForm.address_mode === 'whitelist' ? (
+          <AskUnlisted checked={policyForm.ask_unlisted} onChange={(on) => setPolicyForm({ ...policyForm, ask_unlisted: on })} />
+        ) : null
+      }
+    />
   );
 
   return (
@@ -1241,57 +936,25 @@ function AgentPolicy({
           <p className="text-sm text-info">{notice}</p>
         </div>
       )}
-      {sponsorNote && (
-        <div className={`mb-4 rounded-md border p-3 ${sponsorNote.ok ? 'border-success/30 bg-success/10' : 'border-destructive/30 bg-destructive/10'}`}>
-          <p className={`text-sm ${sponsorNote.ok ? 'text-success-text' : 'text-destructive-text'}`}>{sponsorNote.text}</p>
-        </div>
-      )}
+      <SponsorNote note={sponsorNote} />
 
-      {inertCapabilities.length > 0 && (
-        <div className="mb-4 rounded-md border border-info/30 bg-info/10 p-3 text-sm text-foreground">
-          The stored policy allows <span className="font-mono">{inertCapabilities.join(', ')}</span> but its list of
-          permitted operations leaves {inertCapabilities.length === 1 ? 'it' : 'them'} out, so the wallet has been
-          refusing {inertCapabilities.length === 1 ? 'it' : 'them'}. {inertCapabilities.length === 1 ? 'It is' : 'They are'} shown
-          off below; switch {inertCapabilities.length === 1 ? 'it' : 'them'} on to make {inertCapabilities.length === 1 ? 'it' : 'them'} work.
-        </div>
-      )}
+      <InertCapabilities
+        capabilities={inertCapabilities}
+        subject="The stored policy"
+        refused={(one) => `the wallet has been refusing ${one ? 'it' : 'them'}`}
+      />
 
-      {addRequest && (
-        <div className="mb-4 rounded-md border border-info/30 bg-info/10 p-3 text-sm text-foreground">
-          {addRequest.added.length > 0 && (
-            <p>
-              Your agent asks to pay {addRequest.added.length === 1 ? 'a new address' : 'new addresses'}:{' '}
-              <span className="break-all font-mono">{addRequest.added.join(', ')}</span>. {addRequest.added.length === 1 ? 'It is' : 'They are'} on
-              the list below, not yet on chain: check {addRequest.added.length === 1 ? 'it' : 'them'} against what you expect
-              to pay, then store the policy.
-            </p>
-          )}
-          {addRequest.present.length > 0 && addRequest.mode === 'whitelist' && (
-            <p><span className="break-all font-mono">{addRequest.present.join(', ')}</span>: already on the list.</p>
-          )}
-          {addRequest.mode === 'none' && (
-            <p>This policy has no address list: the wallet already pays any address, <span className="break-all font-mono">{requestedAddresses.join(', ')}</span> included.</p>
-          )}
-          {addRequest.mode === 'blacklist' && (
-            <p>This policy blocks the addresses on its list and pays every other. Nothing was added; remove an address from the list to unblock it.</p>
-          )}
-          {addRequest.invalid.length > 0 && (
-            <p className="text-destructive-text">Not addresses, left out: <span className="break-all font-mono">{addRequest.invalid.join(', ')}</span></p>
-          )}
-        </div>
-      )}
+      <AddRequestNotice
+        request={addRequest}
+        requested={requestedAddresses}
+        words={{ from: '', list: 'the list', policy: 'This policy', payer: 'the wallet', store: 'the policy' }}
+      />
 
       <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_22rem]">
         <div className="min-w-0">
       <div className="mb-6 flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
         <span className="text-muted-foreground">
-          {walletInfo.contract ? (
-            <AgentMoney contract={walletInfo.contract} gasAccount={walletInfo.address} />
-          ) : (
-            <>
-              Agent wallet <AgentChip account={walletInfo.address} className="font-mono" />
-            </>
-          )}
+          Agent wallet <AgentChip account={walletInfo.address} className="font-mono" />
         </span>
         <span className="text-muted-foreground">
           Owner <span className="font-mono text-foreground">{owner}</span>
@@ -1321,30 +984,16 @@ function AgentPolicy({
       </div>
 
       {existingPolicy === false && (
-        <>
-        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-faint-foreground">Start from</p>
-        <div className="mb-6 grid max-w-3xl gap-3 sm:grid-cols-2">
-          {([
-            ['protected', 'Basic protection', 'The form below is filled in for you: the agent pays only you and the addresses you add. Change anything you like.'],
-            ['custom', 'Custom', 'The form below starts empty: nothing is restricted until you add the rules yourself.'],
-          ] as const).map(([kind, title, about]) => (
-            <button
-              key={kind}
-              type="button"
-              aria-pressed={start === kind}
-              onClick={() => chooseStart(kind)}
-              className={`rounded-lg border p-3 text-left ${start === kind ? 'border-accent bg-card' : 'border-border bg-card hover:border-border-strong'}`}
-            >
-              <span className="flex items-center gap-2 text-sm font-semibold text-foreground">
-                <span className={`h-3 w-3 rounded-full border ${start === kind ? 'border-accent bg-accent' : 'border-border-strong'}`} />
-                {title}
-                {kind === 'protected' && <span className="text-xs font-normal text-muted-foreground">recommended</span>}
-              </span>
-              <span className="mt-1 block text-xs text-muted-foreground">{about}</span>
-            </button>
-          ))}
-        </div>
-        </>
+        <StartPicker
+          heading="Start from"
+          value={start}
+          onChoose={chooseStart}
+          about={{
+            protected: 'The form below is filled in for you: the agent pays only you and the addresses you add. Change anything you like.',
+            custom: 'The form below starts empty: nothing is restricted until you add the rules yourself.',
+          }}
+          className="mb-6"
+        />
       )}
 
         {existingPolicy && ((lockPolicy && requireApproval) || policyFrozen || storedFrozen) && (
@@ -1411,9 +1060,6 @@ function AgentPolicy({
           onSaveKey={apiKey ? setNextBrowserKey : undefined}
           browserKeyDropped={dropBrowserKey}
           onDropBrowserKey={setDropBrowserKey}
-          keysInAdvanced={!!walletInfo.contract}
-          walletContract={walletInfo.contract}
-          canAsk={requireApproval}
           approval={approval}
           jsonEditor={
             <PolicyJsonEditor
@@ -1440,25 +1086,7 @@ function AgentPolicy({
                   Frozen by this policy: the key starts no operation while it holds, whatever is listed below.
                 </p>
               )}
-              <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-faint-foreground">Can</p>
-              <ul className="mt-1 space-y-1 text-sm text-foreground">
-                {summary.can.length > 0 ? summary.can.map((line) => <li key={line}>{line}</li>) : <li className="text-muted-foreground">Nothing.</li>}
-              </ul>
-              <p className="mt-3 text-[11px] font-semibold uppercase tracking-wider text-faint-foreground">Cannot</p>
-              <ul className="mt-1 space-y-1 text-sm text-muted-foreground">
-                {summary.cannot.map((line) => <li key={line}>{line}</li>)}
-              </ul>
-              {summary.cautions.length > 0 && (
-                <>
-                  <p className="mt-3 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-warning">
-                    <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden className="h-3 w-3"><path d="M8 1.5 15 14H1zM7.25 6v4h1.5V6zm0 5v1.5h1.5V11z" /></svg>
-                    Worth a second look
-                  </p>
-                  <ul className="mt-1 space-y-1 text-xs text-foreground">
-                    {summary.cautions.map((line) => <li key={line}>{line}</li>)}
-                  </ul>
-                </>
-              )}
+              <PolicySummaryList summary={summary} headed />
             </>
           )}
 
@@ -1502,29 +1130,26 @@ function AgentPolicy({
                 to your account: check it is your agent&apos;s before you sign.
               </p>
             )}
-            <details className="mt-1 text-xs text-muted-foreground">
-              <summary className="text-accent-text">What this transaction does</summary>
-              <ul className="mt-2 list-disc space-y-1 pl-4">
-                <li>
-                  Stores the policy, encrypted to the keystore enclave, in <span className="font-mono">{contractId}</span>{' '}
-                  under the wallet&apos;s key <span className="break-all font-mono">ed25519:{walletInfo.address}</span>.
-                </li>
-                <li>
-                  Makes <span className="font-mono">{owner}</span> the owner: the account that can change or remove the
-                  policy and freeze the wallet{lockPolicy && requireApproval ? ' — changes and removal wait for the approvers’ quorum' : ''}.
-                </li>
-                <li>
-                  The stored text is ciphertext anyone can see and only the enclave can open. A holder of one of the
-                  wallet&apos;s API keys reads the policy through the API.
-                </li>
-                <li>The storage deposit is returned when the policy is removed.</li>
-                <li>
-                  To undo: store another policy here, or remove it on{' '}
-                  <Link href="/wallet/manage" className="text-accent-text underline">Wallets</Link> — the wallet is then
-                  without limits again.
-                </li>
-              </ul>
-            </details>
+            <TransactionFold>
+              <li>
+                Stores the policy, encrypted to the keystore enclave, in <span className="font-mono">{contractId}</span>{' '}
+                under the wallet&apos;s key <span className="break-all font-mono">ed25519:{walletInfo.address}</span>.
+              </li>
+              <li>
+                Makes <span className="font-mono">{owner}</span> the owner: the account that can change or remove the
+                policy and freeze the wallet{lockPolicy && requireApproval ? ' — changes and removal wait for the approvers’ quorum' : ''}.
+              </li>
+              <li>
+                The stored text is ciphertext anyone can see and only the enclave can open. A holder of one of the
+                wallet&apos;s API keys reads the policy through the API.
+              </li>
+              <li>The storage deposit is returned when the policy is removed.</li>
+              <li>
+                To undo: store another policy here, or remove it on{' '}
+                <Link href="/wallet/manage" className="text-accent-text underline">Wallets</Link> — the wallet is then
+                without limits again.
+              </li>
+            </TransactionFold>
           </div>
         </aside>
       </div>

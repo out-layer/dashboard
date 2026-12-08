@@ -68,7 +68,11 @@ export default function AgentCustodyPage() {
  <strong>Optional: on-chain custody.</strong> An owner can also give the agent a wallet contract on NEAR for its
             main balance. The contract executes a request only under two signatures, the agent&rsquo;s own key and a key in
             the enclave, so the chain itself holds that rule; each move is a NEAR transaction, and the wallet described on
-            this page stays the agent&rsquo;s working account. See{' '}
+            this page stays the agent&rsquo;s working account. The wallet contract then has a policy of its own beside the working
+            account&rsquo;s: it judges what leaves the contract, and the working account&rsquo;s judges the working account. Each
+            has its own freeze and lock, and freezing one leaves the other running; the freeze on Wallets freezes both. You
+            store both together when the agent gets money; until then the built-in default judges the wallet contract, which allows
+            every operation but a call to the intents contract. See{' '}
             <Link href="/docs/on-chain-custody" className="text-accent-text hover:underline">
               On-chain Custody
             </Link>
@@ -451,6 +455,11 @@ export default function AgentCustodyPage() {
  <td className="px-4 py-2 font-mono text-xs">bob.near, dex.near</td>
               </tr>
  <tr className="border-b">
+ <td className="px-4 py-2 font-semibold">Exempt addresses</td>
+ <td className="px-4 py-2"><code className="bg-card-muted px-1 rounded">rules.recipients</code>: a payment on NEAR (a transfer, a withdrawal to that account, a transfer inside NEAR Intents) to a listed address is outside the limits, the hourly count and the approvals. The kinds, tokens, address list, hours, capabilities and freeze still apply; a withdrawal to another chain and a contract call to it (a token sent from the wallet&apos;s NEAR account included) are counted. The address must also pass the address list</td>
+ <td className="px-4 py-2 font-mono text-xs">the agent&apos;s wallet contract</td>
+              </tr>
+ <tr className="border-b">
  <td className="px-4 py-2 font-semibold">Address blacklist</td>
  <td className="px-4 py-2">Block transfers to specific addresses</td>
  <td className="px-4 py-2 font-mono text-xs">scammer.near</td>
@@ -518,7 +527,11 @@ export default function AgentCustodyPage() {
             controller cannot lift it alone: a policy change the quorum approves lifts it, and the lock stays. A controller
             whose key is stolen freezes first; the thief can freeze again, which leaves the funds safe but stuck until the
             key is replaced. The policy&apos;s own <code className="bg-card-muted px-1 rounded">frozen</code> freezes the wallet too,
-            and under a lock setting it and lifting it both wait for the quorum.
+            and under a lock setting it and lifting it both wait for the quorum. With a wallet contract the agent has two
+            policies, each with its own freeze: <code className="bg-card-muted px-1 rounded">freeze_wallet</code> freezes the
+            entry it names, and freezing one leaves the other running. The freeze on Wallets freezes both in one transaction;
+            from anywhere else, send one <code className="bg-card-muted px-1 rounded">freeze_wallet</code> action per key in one
+            transaction.
           </li>
           <li>
             <strong>Filing an approved change.</strong> Signing a policy for a locked wallet answers 
@@ -851,7 +864,8 @@ Approver 2: Signs approval via NEAR wallet (dashboard)
             <code className="bg-card-muted px-1 rounded">request_hash</code> is the SHA-256 of the operation in canonical form (recipient, token,
             amount, and for an order its output terms and recipient type) and{' '}
             <code className="bg-card-muted px-1 rounded">valid_until</code> is the end of the approval, 24 hours after it was opened. It cannot be
-            replayed for another wallet, stretched to another operation, or used after its approval has ended (by the keystore&apos;s
+            replayed for another wallet or under the wallet&apos;s other policy (<code className="bg-card-muted px-1 rounded">wallet_pubkey</code> is
+            the key of the policy the approval is about), stretched to another operation, or used after its approval has ended (by the keystore&apos;s
             clock, which its host supplies). Until then it
             counts: within that day a compromised API could present the same votes again and have the same operation signed
             more than once, each time within the per-transaction limit. A wallet contract&apos;s operation is signed once.</li>
@@ -1275,7 +1289,7 @@ curl -s -X POST -H "Content-Type: application/json" \\
  <td className="px-4 py-2 font-mono text-xs">/wallet/v1/tokens</td>
               </tr>
  <tr className="border-b">
- <td className="px-4 py-2">View policy</td>
+ <td className="px-4 py-2">View policy (with a wallet contract, <code className="bg-card-muted px-1 rounded">?of=wallet_contract</code> reads the wallet contract&apos;s own; <code className="bg-card-muted px-1 rounded">400</code> without one)</td>
  <td className="px-4 py-2 font-mono">GET</td>
  <td className="px-4 py-2 font-mono text-xs">/wallet/v1/policy</td>
               </tr>

@@ -17,6 +17,9 @@ import { saveWalletKey, getAllWalletKeys, getWalletKey, removeWalletKey, maskedW
 import { readChainPolicy, readPolicyOnChain } from '@/lib/wallet-policy';
 import { getVaultNetworkConfig } from '@/lib/vault';
 import { OwnerWalletsSection } from '@/components/wallet/OwnerWalletsSection';
+import { useInbox } from '@/contexts/InboxContext';
+import { ownerWallets } from '@/lib/owner-wallets';
+import { actionTargets, policyRows, rowEntries, unfreezesAlone, type PolicyAction } from '@/lib/policy-pairs';
 
 interface WalletPolicy {
   wallet_pubkey: string;
@@ -63,8 +66,11 @@ function WalletManagePage() {
   // Saved API keys from localStorage
   const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
   const [showKeyInput, setShowKeyInput] = useState<string | null>(null);
-  /** The action whose consequences are on screen, waiting for the owner's click. */
-  const [confirming, setConfirming] = useState<{ action: 'freeze' | 'unfreeze' | 'remove'; walletPubkey: string } | null>(null);
+  /**
+   * The action whose consequences are on screen, waiting for the owner's
+   * click, and the entries it acts on: an agent with a wallet contract has two.
+   */
+  const [confirming, setConfirming] = useState<{ action: PolicyAction; walletPubkey: string; targets: string[] } | null>(null);
   const [keyInput, setKeyInput] = useState('');
   const [revealedKeys, setRevealedKeys] = useState<Set<string>>(new Set());
   /** The saved entry whose removal is on screen, waiting for the click. */
@@ -194,6 +200,54 @@ function WalletManagePage() {
   }, [isConnected, accountId, loadWallets]);
 
   /**
+   * Per agent key (`ed25519:<hex>`): the key its wallet contract's policy is
+   * stored under, as the API names it for the owner's session or for a key
+   * this browser holds. The list shows the two entries as one agent.
+   */
+  const { token } = useInbox();
+  const [contractPolicyOf, setContractPolicyOf] = useState<Record<string, string>>({});
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const found: Record<string, string> = {};
+      if (token) {
+        try {
+          const listed = await ownerWallets(coordinatorUrl, token);
+          for (const w of listed.wallets) {
+            if (w.current && w.account && w.contract_policy_pubkey) found[`ed25519:${w.account}`] = w.contract_policy_pubkey;
+          }
+        } catch {
+          // The session's list is not read: the keys this browser holds still pair what they can.
+        }
+      }
+      await Promise.all(
+        Object.entries(savedKeys).map(async ([pubkey, apiKey]) => {
+          if (found[pubkey]) return;
+          const headers = { Authorization: `Bearer ${apiKey}` };
+          try {
+            const [addressResp, contractResp] = await Promise.all([
+              fetch(`${coordinatorUrl}/wallet/v1/address?chain=near`, { headers }),
+              fetch(`${coordinatorUrl}/wallet/v1/contract`, { headers }),
+            ]);
+            if (!addressResp.ok || !contractResp.ok) return;
+            // The key must still be this wallet's: a key saved under another names nothing here.
+            if ((await addressResp.json()).address !== pubkey.replace(/^ed25519:/, '')) return;
+            const contract = await contractResp.json();
+            if (typeof contract?.contract_policy_pubkey === 'string') found[pubkey] = contract.contract_policy_pubkey;
+          } catch {
+            // Unreachable service: the entries stay apart.
+          }
+        }),
+      );
+      if (!cancelled) setContractPolicyOf(found);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, savedKeys, coordinatorUrl]);
+  const rows = policyRows(wallets, contractPolicyOf);
+
+  /**
    * Per wallet this browser holds a key for: whether its policy freezes it,
    * read from the ciphertext on chain under the keystore's statement; a string
    * says why it could not be read. No entry: no key here, nothing asked.
@@ -203,9 +257,12 @@ function WalletManagePage() {
     let cancelled = false;
     (async () => {
       const found: Record<string, boolean | string> = {};
+      const agentOf = Object.fromEntries(Object.entries(contractPolicyOf).map(([agent, contract]) => [contract, agent]));
       await Promise.all(
         wallets.map(async (wallet) => {
-          const apiKey = savedKeys[wallet.wallet_pubkey];
+          // A wallet contract's policy is read with its agent's key.
+          const agent = agentOf[wallet.wallet_pubkey];
+          const apiKey = savedKeys[agent ?? wallet.wallet_pubkey];
           if (!apiKey) return;
           try {
             const policy = await readPolicyOnChain({
@@ -216,6 +273,7 @@ function WalletManagePage() {
               walletPubkey: wallet.wallet_pubkey,
               owner: accountId ?? '',
               viewMethod,
+              policyOf: agent ? 'wallet_contract' : 'agent',
             });
             found[wallet.wallet_pubkey] = policy?.frozen === true;
           } catch (e) {
@@ -228,109 +286,53 @@ function WalletManagePage() {
     return () => {
       cancelled = true;
     };
-  }, [wallets, savedKeys, coordinatorUrl, network, contractId, accountId, viewMethod]);
+  }, [wallets, savedKeys, contractPolicyOf, coordinatorUrl, network, contractId, accountId, viewMethod]);
 
-  const handleFreeze = async (walletPubkey: string) => {
-    if (!accountId) return;
-    setError(null);
-    setSubmitting(true);
+  /** `method` on each of `targets`, one action each, in one transaction. */
+  const actionsOn = (method: string, targets: string[]) =>
+    targets.map((walletPubkey) => actionCreators.functionCall(method, { wallet_pubkey: walletPubkey }, BigInt('30000000000000'), BigInt('0')));
 
-    try {
-      const action = actionCreators.functionCall(
-        'freeze_wallet',
-        { wallet_pubkey: walletPubkey },
-        BigInt('30000000000000'),
-        BigInt('0')
-      );
+  /** What a message names: the wallet, or both policies of an agent. */
+  const named = (targets: string[]) =>
+    targets.length > 1 ? "Both of the agent's policies are" : `Wallet ${targets[0].substring(0, 20)}... is`;
 
-      await signAndSendTransaction({
-        receiverId: contractId,
-        actions: [action],
-      });
-
-      setSuccess(`Wallet ${walletPubkey.substring(0, 20)}... frozen`);
-      setTimeout(() => {
-        setSuccess(null);
-        loadWallets();
-      }, 2000);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleUnfreeze = async (walletPubkey: string) => {
-    if (!accountId) return;
-    setError(null);
-    setSubmitting(true);
-
-    try {
-      const action = actionCreators.functionCall(
-        'unfreeze_wallet',
-        { wallet_pubkey: walletPubkey },
-        BigInt('30000000000000'),
-        BigInt('0')
-      );
-
-      await signAndSendTransaction({
-        receiverId: contractId,
-        actions: [action],
-      });
-
-      setSuccess(`Wallet ${walletPubkey.substring(0, 20)}... unfrozen`);
-      setTimeout(() => {
-        setSuccess(null);
-        loadWallets();
-      }, 2000);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
+  /** Per action of the dialog: the method sent to each entry, and what is said once it is sent. */
+  const ACTIONS: Record<PolicyAction, { method: string; done: (targets: string[]) => string }> = {
+    freeze: { method: 'freeze_wallet', done: (targets) => `${named(targets)} frozen` },
+    unfreeze: { method: 'unfreeze_wallet', done: (targets) => `${named(targets)} unfrozen` },
+    remove: {
+      method: 'delete_wallet_policy',
+      done: (targets) => (targets.length > 1 ? "Both of the agent's policies are removed" : `The policy of ${targets[0].substring(0, 20)}... is removed`),
+    },
   };
 
   /**
-   * Remove the wallet's policy: one transaction of `delete_wallet_policy`,
-   * from the click on the dialog that said what follows.
+   * From the dialog's button, and nowhere else: the action it described, on
+   * every entry of the row, one action each in one transaction (removing a
+   * policy is `delete_wallet_policy` per entry). The dialog then closes.
    */
-  const handleRemovePolicy = async (walletPubkey: string) => {
-    if (!accountId) return;
-    setError(null);
-    setSubmitting(true);
-
-    try {
-      const action = actionCreators.functionCall(
-        'delete_wallet_policy',
-        { wallet_pubkey: walletPubkey },
-        BigInt('30000000000000'),
-        BigInt('0')
-      );
-
-      await signAndSendTransaction({
-        receiverId: contractId,
-        actions: [action],
-      });
-
-      setSuccess(`The policy of ${walletPubkey.substring(0, 20)}... is removed`);
-      setTimeout(() => {
-        setSuccess(null);
-        loadWallets();
-      }, 2000);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  /** From the dialog's button: the action it described, and the dialog closes. */
-  const confirmAction = async () => {
+  const runAction = async () => {
     if (!confirming) return;
-    const { action, walletPubkey } = confirming;
-    if (action === 'freeze') await handleFreeze(walletPubkey);
-    else if (action === 'unfreeze') await handleUnfreeze(walletPubkey);
-    else await handleRemovePolicy(walletPubkey);
+    const { action, targets } = confirming;
+    if (accountId) {
+      setError(null);
+      setSubmitting(true);
+      try {
+        await signAndSendTransaction({
+          receiverId: contractId,
+          actions: actionsOn(ACTIONS[action].method, targets),
+        });
+        setSuccess(ACTIONS[action].done(targets));
+        setTimeout(() => {
+          setSuccess(null);
+          loadWallets();
+        }, 2000);
+      } catch (err) {
+        setError((err as Error).message);
+      } finally {
+        setSubmitting(false);
+      }
+    }
     setConfirming(null);
   };
 
@@ -475,10 +477,21 @@ function WalletManagePage() {
         />
       ) : (
  <div className="max-w-3xl space-y-4">
-          {wallets.map((wallet) => {
-            const walletKey = getWalletApiKey(wallet.wallet_pubkey);
-            const byPolicy = policyFreeze[wallet.wallet_pubkey];
-            const stopped = wallet.frozen || byPolicy === true;
+          {rows.map((row) => {
+            const wallet = row.entry;
+            // The agent's key: the one its page opens with, for a wallet contract's entry too.
+            const agentPubkey = row.contractOf ?? wallet.wallet_pubkey;
+            const walletKey = getWalletApiKey(agentPubkey);
+            const entries = rowEntries(row);
+            const reads = entries.map((e) => policyFreeze[e.wallet_pubkey]);
+            const byPolicy: boolean | string | undefined = reads.some((r) => r === true)
+              ? true
+              : reads.find((r): r is string => typeof r === 'string') ?? (reads.every((r) => r === false) ? false : undefined);
+            const frozen = entries.some((e) => e.frozen);
+            const locked = entries.some((e) => e.locked);
+            const stopped = frozen || byPolicy === true;
+            const ask = (action: PolicyAction) =>
+              setConfirming({ action, walletPubkey: agentPubkey, targets: actionTargets(row, action) });
             return (
             <div
               key={wallet.wallet_pubkey}
@@ -493,7 +506,7 @@ function WalletManagePage() {
  <span className="inline-flex items-center px-2 py-0.5 rounded border border-border-strong text-xs font-semibold text-muted-foreground">
                         {wallet.wallet_pubkey.startsWith('ed25519:') ? 'NEAR' : wallet.wallet_pubkey.split(':')[0]}
                       </span>
-                      {wallet.frozen && (
+                      {frozen && (
  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-info/10 text-info">
                           FROZEN
                         </span>
@@ -509,7 +522,12 @@ function WalletManagePage() {
                         </span>
                       )}
                     </div>
-                    {implicitAccountOf(wallet.wallet_pubkey) ? (
+                    {row.contractOf ? (
+                      <p className="mt-1 text-xs text-muted-foreground" title={wallet.wallet_pubkey}>
+                        Wallet contract policy of{' '}
+                        <AgentChip account={implicitAccountOf(row.contractOf) ?? row.contractOf} className="font-mono" />
+                      </p>
+                    ) : implicitAccountOf(wallet.wallet_pubkey) ? (
                       <p className="mt-1 text-xs text-muted-foreground" title={wallet.wallet_pubkey}>
                         <AgentChip account={implicitAccountOf(wallet.wallet_pubkey) as string} className="font-mono" />
                       </p>
@@ -518,14 +536,20 @@ function WalletManagePage() {
                         {wallet.wallet_pubkey.split(':').slice(1).join(':') || wallet.wallet_pubkey}
                       </p>
                     )}
+ {row.contract && (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Two policies: the working account&apos;s and its wallet contract&apos;s. Freeze, unfreeze and removal
+                        act on both.
+                      </p>
+                    )}
  <p className="text-xs text-faint-foreground mt-1">
-                      Updated: {formatTimestamp(wallet.updated_at)}
+                      Updated: {formatTimestamp(Math.max(...entries.map((e) => e.updated_at)))}
                     </p>
                   </div>
  <div className="flex items-center space-x-2">
                     {walletKey ? (
                       <Link
-                        href={`/wallet?wallet=${encodeURIComponent(wallet.wallet_pubkey.replace(/^ed25519:/, ''))}`}
+                        href={`/wallet?wallet=${encodeURIComponent(agentPubkey.replace(/^ed25519:/, ''))}`}
  className="px-3 py-1.5 text-sm border border-accent text-accent-text rounded hover:bg-accent/10"
                       >
                         Edit Policy
@@ -535,39 +559,39 @@ function WalletManagePage() {
                         Edit Policy
                       </span>
                     )}
-                    {wallet.frozen ? (
+                    {frozen ? (
                       <IconAction
                         title={
-                          wallet.locked
+                          !unfreezesAlone(row)
                             ? 'Locked: lift the freeze with a policy change the approvers approve (Edit Policy)'
                             : 'Unfreeze: let the agent act again'
                         }
-                        onClick={() => setConfirming({ action: 'unfreeze', walletPubkey: wallet.wallet_pubkey })}
-                        disabled={submitting || wallet.locked}
+                        onClick={() => ask('unfreeze')}
+                        disabled={submitting || !unfreezesAlone(row)}
                       >
                         <UnlockIcon />
                       </IconAction>
                     ) : null}
-                    {wallet.frozen ? (
+                    {frozen ? (
                       <IconAction
                         title="Freeze again: a policy change signed or approved before now can no longer be stored"
-                        onClick={() => setConfirming({ action: 'freeze', walletPubkey: wallet.wallet_pubkey })}
+                        onClick={() => ask('freeze')}
                         disabled={submitting}
                       >
                         <LockIcon />
                       </IconAction>
                     ) : (
                       <IconAction
-                        title="Freeze: the agent starts nothing new"
-                        onClick={() => setConfirming({ action: 'freeze', walletPubkey: wallet.wallet_pubkey })}
+                        title={row.contract ? 'Freeze both policies: the agent starts nothing new' : 'Freeze: the agent starts nothing new'}
+                        onClick={() => ask('freeze')}
                         disabled={submitting}
                       >
                         <LockIcon />
                       </IconAction>
                     )}
                     <IconAction
-                      title="Remove the policy"
-                      onClick={() => setConfirming({ action: 'remove', walletPubkey: wallet.wallet_pubkey })}
+                      title={row.contract ? 'Remove both policies' : 'Remove the policy'}
+                      onClick={() => ask('remove')}
                       disabled={submitting}
                       destructive
                     >
@@ -576,7 +600,7 @@ function WalletManagePage() {
                   </div>
                 </div>
 
-                {wallet.frozen && wallet.locked && (
+                {frozen && !unfreezesAlone(row) && (
                   <p className="mt-2 text-xs text-muted-foreground">
                     The policy is locked, so your account does not lift this freeze alone: on Edit Policy, file a change
                     that lifts it. The approvers vote on it, and the lock stays.
@@ -585,7 +609,7 @@ function WalletManagePage() {
                 {byPolicy === true && (
                   <p className="mt-2 text-xs text-muted-foreground">
                     Its policy freezes it: Unfreeze here does not lift that. A policy change does
-                    {wallet.locked ? ', and it waits for the approvers’ quorum' : ''}.
+                    {locked ? ', and it waits for the approvers’ quorum' : ''}.
                   </p>
                 )}
                 {typeof byPolicy === 'string' && (
@@ -717,25 +741,37 @@ function WalletManagePage() {
                 : 'Remove this wallet\'s policy?'
           }
           action={
-            confirming.action === 'freeze'
-              ? 'Sign: freeze the wallet'
-              : confirming.action === 'unfreeze'
-                ? 'Sign: unfreeze the wallet'
-                : 'Sign: remove the policy'
+            confirming.targets.length > 1
+              ? confirming.action === 'freeze'
+                ? 'Sign: freeze both policies'
+                : confirming.action === 'unfreeze'
+                  ? 'Sign: unfreeze both policies'
+                  : 'Sign: remove both policies'
+              : confirming.action === 'freeze'
+                ? 'Sign: freeze the wallet'
+                : confirming.action === 'unfreeze'
+                  ? 'Sign: unfreeze the wallet'
+                  : 'Sign: remove the policy'
           }
           destructive={confirming.action !== 'unfreeze'}
           busy={submitting}
-          onConfirm={() => void confirmAction()}
+          onConfirm={() => void runAction()}
           onClose={() => setConfirming(null)}
         >
           <p className="break-all font-mono text-xs">{confirming.walletPubkey}</p>
+          {confirming.targets.length > 1 && (
+            <p>
+              The agent has two policies, the working account&apos;s and its wallet contract&apos;s: this acts on both, one
+              action each in one transaction.
+            </p>
+          )}
           {confirming.action === 'freeze' && (
             <ul className="list-disc space-y-1 pl-5">
               <li>The agent can start nothing new with this wallet: no transfer, swap, withdrawal or call.</li>
               <li>Orders it already placed stay open and keep filling: a freeze cancels nothing.</li>
               <li>Cancelling is never frozen: the agent&apos;s API key still cancels its orders.</li>
               <li>
-                {wallets.find((w) => w.wallet_pubkey === confirming.walletPubkey)?.locked
+                {wallets.some((w) => confirming.targets.includes(w.wallet_pubkey) && w.locked)
                   ? 'Its policy is locked: a policy change the approvers approve lifts the freeze, not Unfreeze here.'
                   : 'Unfreeze lets it act again, within its policy.'}
               </li>
@@ -757,6 +793,9 @@ function WalletManagePage() {
           {confirming.action === 'remove' && (
             <ul className="list-disc space-y-1 pl-5">
               <li>The wallet keeps working, with no policy: no limits, no allowlists, no approvals.</li>
+              {confirming.targets.length > 1 && (
+                <li>The wallet contract too: OutLayer then co-signs every operation the agent asks but a call to the intents contract.</li>
+              )}
               <li>
                 The API keys this policy authorized stop working, and the key the wallet was registered with works again
                 &mdash; whoever holds that key controls the wallet with no limits.
@@ -770,7 +809,7 @@ function WalletManagePage() {
               <li>Limiting the wallet again takes a new policy, set with its API key.</li>
             </ul>
           )}
-          <p>One transaction, signed by your wallet, with nothing attached.</p>
+          <p>One transaction, signed by your wallet, with nothing attached{confirming.targets.length > 1 ? `: ${confirming.targets.length} actions, both applied or neither` : ''}.</p>
         </ConfirmDialog>
       )}
     </div>

@@ -199,18 +199,23 @@ export function GiveKeyScreen(props: { text: string; label: string; busy: boolea
   );
 }
 
-export function ReadyScreen(props: { account: string; copied: boolean; onCopy: () => void; howItWorks: ReactNode }) {
-  const { account, copied, onCopy, howItWorks } = props;
+export function ReadyScreen(props: { account: string; walletId: string; copied: boolean; onCopy: () => void; howItWorks: ReactNode }) {
+  const { account, walletId, copied, onCopy, howItWorks } = props;
   return (
     <Screen title="Your agent's wallet is ready">
       <p className="break-all rounded-md border border-border bg-background p-3 font-mono text-sm text-foreground">{account}</p>
       <p className="text-sm text-muted-foreground">
-        The key is sealed for your agent, which collects it within 24 hours and then uses this wallet. Set what it may do before you
-        send funds: with no policy your agent can already move whatever is on this wallet.
+        The key is sealed for your agent, which collects it within 24 hours and then uses this wallet. Next, set its two
+        policies on the policy page before you send funds: what OutLayer co-signs from this wallet contract, and what the
+        agent&apos;s working account may spend. Until the wallet contract has a policy of its own, OutLayer co-signs every
+        operation your agent asks but a call to the intents contract. Set both policies before you fund it.
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <a href="/wallet/manage" className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover">
-          Set what the agent may do
+        <a
+          href={`/wallet?owner_wallet=${encodeURIComponent(walletId)}`}
+          className="rounded-md bg-accent px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-hover"
+        >
+          Set both policies
         </a>
         <Button variant="outline" onClick={onCopy}>
           {copied ? 'Address copied' : 'Copy the address, to send funds'}

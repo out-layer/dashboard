@@ -738,17 +738,11 @@ function WalletManagePage() {
                 : 'Remove this wallet\'s policy?'
           }
           action={
-            confirming.targets.length > 1
-              ? confirming.action === 'freeze'
-                ? 'Sign and freeze both policies'
-                : confirming.action === 'unfreeze'
-                  ? 'Sign and unfreeze both policies'
-                  : 'Sign and remove both policies'
-              : confirming.action === 'freeze'
-                ? 'Sign and freeze the wallet'
-                : confirming.action === 'unfreeze'
-                  ? 'Sign and unfreeze the wallet'
-                  : 'Sign and remove the policy'
+            confirming.action === 'freeze'
+              ? 'Sign and freeze'
+              : confirming.action === 'unfreeze'
+                ? 'Sign and unfreeze'
+                : 'Sign and remove'
           }
           destructive={confirming.action !== 'unfreeze'}
           busy={submitting}

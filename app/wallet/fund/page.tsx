@@ -482,6 +482,14 @@ function FundContent() {
               </div>
             )}
 
+            <p className="mb-3 text-sm text-muted-foreground">
+              {depositNearViaContract
+                ? `Your wallet sends ${amount} NEAR via ${viaContract}.`
+                : depositToIntents
+                  ? `Your wallet deposits ${amount} ${symbol} to the Intents balance of ${truncateAccount(to)}.`
+                  : `Your wallet sends ${amount} ${symbol} to ${truncateAccount(to)}.`}
+            </p>
+
             <Button onClick={handleSend} disabled={sending || !hasEnough || !tokenMeta || !!viaError}>
               {sending ? (
                 <>
@@ -489,11 +497,7 @@ function FundContent() {
                   Waiting for your wallet…
                 </>
               ) : (
-                depositNearViaContract
-                  ? `Sign and send ${amount} NEAR via ${viaContract}`
-                  : depositToIntents
-                    ? `Sign and deposit ${amount} ${symbol} to Intents`
-                    : `Sign and send ${amount} ${symbol}`
+                depositToIntents && !depositNearViaContract ? 'Sign and deposit' : 'Sign and send'
               )}
             </Button>
 

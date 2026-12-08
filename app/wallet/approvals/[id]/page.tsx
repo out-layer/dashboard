@@ -430,7 +430,7 @@ function ApprovalDetailContent() {
                 disabled={voting !== null || !isConnected}
  className="px-6 py-3 border border-destructive/40 text-destructive-text rounded-lg font-medium hover:bg-destructive/10 disabled:opacity-50"
               >
-                {voting === 'reject' ? 'Rejecting...' : 'Reject'}
+                {voting === 'reject' ? 'Waiting for your wallet…' : 'Sign and reject'}
               </button>
               <button
                 onClick={() => handleVote('approve')}
@@ -442,7 +442,7 @@ function ApprovalDetailContent() {
                 }
  className="px-6 py-3 bg-accent text-on-accent rounded-lg font-medium disabled:opacity-50"
               >
-                {voting === 'approve' ? 'Approving...' : 'Approve'}
+                {voting === 'approve' ? 'Waiting for your wallet…' : 'Sign and approve'}
               </button>
             </div>
           )}

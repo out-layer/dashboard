@@ -240,12 +240,12 @@ function RegisterForm({ exit }: { exit: Exit }) {
         </span>
       </label>
       <p className="text-sm text-muted-foreground">
-        Registering sends one transaction with a fee of {formatNear(config.registrationFeeYocto)} NEAR, once for this account; the fee is not
-        returned.
-      </p>
-      <p className="text-sm text-muted-foreground">
         The window is how long an exit waits between its start and the keys leaving: the time you have to cancel an exit started with a stolen key.
         Raising it later is immediate; lowering it takes effect after the window in force.
+      </p>
+      <p className="text-sm text-muted-foreground">
+        Registering <span className="font-mono">{accountId}</span> as an owner sends one transaction with a fee of{' '}
+        {formatNear(config.registrationFeeYocto)} NEAR, once for this account; the fee is not returned.
       </p>
       <Button
         disabled={busy !== null || !valid}
@@ -260,7 +260,7 @@ function RegisterForm({ exit }: { exit: Exit }) {
           )
         }
       >
-        {busy === 'register' ? 'Waiting for your wallet…' : 'Sign and register as an owner'}
+        {busy === 'register' ? 'Waiting for your wallet…' : 'Sign and register'}
       </Button>
       <Outcome exit={exit} of={['register']} />
     </>
@@ -544,8 +544,12 @@ function FromLink({ token, exit }: { token: string; exit: Exit }) {
         about="Your wallet signs a message that creates the agent's wallet and gives the agent its key. From then on the agent works with this wallet, within the policy you set."
       >
         {trust}
+        <p className="text-sm text-muted-foreground">
+          <span className="font-mono">{accountId}</span> signs one message: it creates the agent&apos;s wallet, owned by this account, and gives the
+          agent its key.
+        </p>
         <Button disabled={busy} onClick={() => void create()}>
-          {busy ? 'Waiting for your wallet…' : "Sign and create the agent's wallet"}
+          {busy ? 'Waiting for your wallet…' : 'Sign and create'}
         </Button>
         {whatTheLinkAsks}
         {error && <Failure>{error}</Failure>}
@@ -609,29 +613,33 @@ function Status({ exit }: { exit: Exit }) {
             The claim is made with <span className="font-mono">customer-recovery owner-exit claim</span>, not here: MPC&apos;s answer is encrypted to
             a one-time key that must be written to a file before the transaction is sent, and the master it opens must never pass through a browser.
           </p>
+          <p className="text-sm text-muted-foreground">One transaction cancels the pending exit (nonce {pendingExit.nonce}).</p>
           <Button
             variant="outline"
             disabled={busy !== null}
             onClick={() => void send('cancel', 'cancel_exit', {}, ONE_YOCTO, (record) => !record?.pending, 'The pending exit is cancelled.')}
           >
-            {busy === 'cancel' ? 'Waiting for your wallet…' : 'Sign and cancel the pending exit'}
+            {busy === 'cancel' ? 'Waiting for your wallet…' : 'Sign and cancel'}
           </Button>
         </>
       ) : approverChange ? (
-        <Button
-          variant="outline"
-          disabled={busy !== null}
-          onClick={() => void send('cancel', 'cancel_exit', {}, ONE_YOCTO, (record) => !record?.pending, 'The pending approver change is cancelled.')}
-        >
-          {busy === 'cancel' ? 'Waiting for your wallet…' : 'Sign and cancel the pending approver change'}
-        </Button>
+        <>
+          <p className="text-sm text-muted-foreground">One transaction cancels the pending approver change (nonce {approverChange.nonce}).</p>
+          <Button
+            variant="outline"
+            disabled={busy !== null}
+            onClick={() => void send('cancel', 'cancel_exit', {}, ONE_YOCTO, (record) => !record?.pending, 'The pending approver change is cancelled.')}
+          >
+            {busy === 'cancel' ? 'Waiting for your wallet…' : 'Sign and cancel'}
+          </Button>
+        </>
       ) : (
         <>
           <div className="space-y-1 text-sm text-muted-foreground">
             <p className="font-medium text-foreground">Before you start an exit</p>
             <p>Withdraw from Polymarket and Hyperliquid and reclaim open payment checks: their funds sit under keys the exit does not hand over.</p>
             <p>
-              Starting it sends one transaction to <span className="font-mono">{dao}</span> with a fee of {formatNear(config.exitFeeYocto)} NEAR,
+              Starting the exit of generation {owner.generation} sends one transaction to <span className="font-mono">{dao}</span> with a fee of {formatNear(config.exitFeeYocto)} NEAR,
               not returned. The wallets keep working during the {formatWindow(owner.exit_window_secs)} window, and you can cancel until the key is
               claimed. After the claim the wallets of generation {owner.generation} stop working in OutLayer for good — every one of them, their
               policies with them — and their keys are yours. Secrets stay in OutLayer: an exit does not hand them over.
@@ -651,9 +659,7 @@ function Status({ exit }: { exit: Exit }) {
               )
             }
           >
-            {busy === 'initiate'
-              ? 'Waiting for your wallet…'
-              : `Sign and start the exit of generation ${owner.generation}`}
+            {busy === 'initiate' ? 'Waiting for your wallet…' : 'Sign and start'}
           </Button>
         </>
       )}
@@ -709,6 +715,15 @@ function Window({ exit }: { exit: Exit }) {
           ({formatWindow(config.minWindowSecs)} – {formatWindow(config.maxWindowSecs)})
         </span>
       </label>
+      {valid && (
+        <p className="text-sm text-muted-foreground">
+          {drops
+            ? `The exit window stays ${formatWindow(chosen ?? 0)}, and the lowering that waits is dropped.`
+            : longer
+              ? `The exit window rises to ${formatWindow(chosen ?? 0)}, in force with the transaction.`
+              : `The exit window lowers to ${formatWindow(chosen ?? 0)} after the window in force has passed.`}
+        </p>
+      )}
       <Button
         variant="outline"
         disabled={busy !== null || !valid}
@@ -731,11 +746,7 @@ function Window({ exit }: { exit: Exit }) {
           )
         }
       >
-        {busy === 'window'
-          ? 'Waiting for your wallet…'
-          : valid
-            ? `Sign and ${drops ? 'keep' : longer ? 'raise' : 'lower'} the exit window ${drops ? 'at' : 'to'} ${formatWindow(chosen ?? 0)}`
-            : 'Sign and change the exit window'}
+        {busy === 'window' ? 'Waiting for your wallet…' : 'Sign and change'}
       </Button>
       <Outcome exit={exit} of={['window']} />
     </Section>
@@ -795,8 +806,13 @@ function Approvers({ exit }: { exit: Exit }) {
           <input type="number" min={1} className={`${FIELD} w-20`} value={threshold} onChange={(event) => setThreshold(Number(event.target.value))} />
         </label>
       </div>
+      <p className="text-sm text-muted-foreground">
+        {first
+          ? 'One transaction sets the accounts and threshold above as your exit approvers.'
+          : 'One transaction proposes the accounts and threshold above as your new exit approvers.'}
+      </p>
       <Button variant="outline" disabled={busy !== null || (first && !typed.trim())} onClick={set}>
-        {busy === 'approvers' ? 'Waiting for your wallet…' : `Sign and ${first ? 'set' : 'propose'} the exit approvers`}
+        {busy === 'approvers' ? 'Waiting for your wallet…' : `Sign and ${first ? 'set' : 'propose'}`}
       </Button>
       {refused && <Failure>{refused}</Failure>}
     </Section>
@@ -857,7 +873,7 @@ function Vote({ exit }: { exit: Exit }) {
         <>
           <p className="text-sm text-foreground">
             Pending (nonce {pending.nonce}): {what}. Approved by {pending.approvals.join(', ') || 'nobody yet'}; {found.owner.threshold} needed. One
-            reject ends it.
+            reject ends it. You vote as <span className="font-mono">{accountId}</span>.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -878,7 +894,7 @@ function Vote({ exit }: { exit: Exit }) {
                 ).then(look)
               }
             >
-              {voted ? 'You approved it' : busy === 'approve' ? 'Waiting for your wallet…' : `Sign and approve it as ${accountId}`}
+              {voted ? 'You approved it' : busy === 'approve' ? 'Waiting for your wallet…' : 'Sign and approve'}
             </Button>
             <Button
               variant="danger"
@@ -894,7 +910,7 @@ function Vote({ exit }: { exit: Exit }) {
                 ).then(look)
               }
             >
-              {busy === 'reject' ? 'Waiting for your wallet…' : `Sign and reject it as ${accountId}`}
+              {busy === 'reject' ? 'Waiting for your wallet…' : 'Sign and reject'}
             </Button>
           </div>
         </>

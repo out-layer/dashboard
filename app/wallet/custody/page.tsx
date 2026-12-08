@@ -639,7 +639,7 @@ function Inner({ token, to, linkError }: { token: string | null; to: string | nu
     (handOnly
       ? `${agentAccount} is set up already. Nothing is sent: the page gives your agent its key again.`
       : where === 'deterministic'
-        ? `Your wallet sends ${near(PAGE_KEY_FUNDING_YOCTO)} NEAR for the fees; most of it comes back to you.`
+        ? `Your wallet sends ${near(PAGE_KEY_FUNDING_YOCTO)} NEAR for the fees of creating your agent's wallet; most of it comes back to you.`
         : where === 'sub-account'
           ? `Your wallet creates ${agentAccount} with ${near(AGENT_ACCOUNT_DEPOSIT_YOCTO)} NEAR for its storage and, for this one step, two full-access keys on it: yours and a one-time key of this page. The page installs the contract with its key and removes both keys in the same transaction.`
           : `Your wallet installs the wallet contract on ${owner}. Your own keys stay on it and can still move everything there without the two signatures; you remove the contract by deploying another.`) +
@@ -655,18 +655,14 @@ function Inner({ token, to, linkError }: { token: string | null; to: string | nu
           ? 'Handing the key to your agent…'
           : handOnly
             ? movesOff
-              ? `Move your agent to ${agentAccount}`
-              : 'Give the key to your agent'
+              ? 'Move'
+              : 'Give'
             : created
               ? // the owner's transaction is on chain: the page's own work is left, no wallet
-                where === 'deterministic'
-                ? 'Create the wallet'
-                : `Create ${agentAccount}`
-              : where === 'deterministic'
-                ? 'Sign and create the wallet'
-                : where === 'sub-account'
-                  ? `Sign and create ${agentAccount}`
-                  : `Sign and install on ${owner}`;
+                'Create'
+              : where === 'own-account'
+                ? 'Sign and install'
+                : 'Sign and create';
 
   const copyAddress = async () => {
     try {
@@ -747,7 +743,7 @@ function Inner({ token, to, linkError }: { token: string | null; to: string | nu
       {stage === 'give' && recordedAccount && (
         <GiveKeyScreen
           text={`This wallet has its wallet contract, ${recordedAccount}. Your wallet signs a message that names ${agentAccount} and your agent's key: only with it does your agent get its key${movesOff ? ` and move from ${movesOff}; the funds in ${movesOff} stay there` : ''}. Nothing is sent and nothing is paid.`}
-          label={busy === 'word' ? 'Waiting for your wallet…' : busy === 'hand' ? 'Handing the key to your agent…' : movesOff ? `Sign and move your agent to ${agentAccount}` : 'Sign and give the key to your agent'}
+          label={busy === 'word' ? 'Waiting for your wallet…' : busy === 'hand' ? 'Handing the key to your agent…' : movesOff ? 'Sign and move' : 'Sign and give'}
           busy={!!busy}
           onGive={giveKey}
         />

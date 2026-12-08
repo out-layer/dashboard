@@ -67,23 +67,36 @@ test('the wallet is asked in two places, each reached from a click', () => {
   assert.equal(PAGE.match(/[^a-zA-Z_]send\(/g)?.length, sends, 'a send that is not `void send(` from a handler');
 });
 
-test('every button that sends says what it does, and a cost is said beside it, not in the label', () => {
+test('every button that sends is "Sign and <verb>", and what it acts on and costs is said in a line above it, not in the label', () => {
   for (const label of [
-    /'Sign and register as an owner'/,
-    /`Sign and start the exit of generation \$\{owner\.generation\}`/,
-    /'Sign and cancel the pending exit'/,
-    /`Sign and \$\{drops \? 'keep' : longer \? 'raise' : 'lower'\} the exit window \$\{drops \? 'at' : 'to'\} \$\{formatWindow\(chosen \?\? 0\)\}`/,
-    /'Sign and cancel the pending approver change'/,
-    /`Sign and \$\{first \? 'set' : 'propose'\} the exit approvers`/,
-    /`Sign and approve it as \$\{accountId\}`/,
-    /`Sign and reject it as \$\{accountId\}`/,
-    /Sign and create the agent's wallet/,
+    /'Sign and register'/,
+    /'Sign and create'/,
+    /'Sign and start'/,
+    /'Sign and cancel'/,
+    /'Sign and change'/,
+    /`Sign and \$\{first \? 'set' : 'propose'\}`/,
+    /'Sign and approve'/,
+    /'Sign and reject'/,
   ]) {
     assert.match(PAGE, label);
   }
-  // the fees are said in the text next to their buttons
-  assert.match(PAGE, /Registering sends one transaction with a fee of \{formatNear\(config\.registrationFeeYocto\)\} NEAR/);
+  // no label names its object: every "Sign and" is the verb and the quote that ends it
+  for (const [, quoted, templated] of PAGE.matchAll(/'(Sign and [^']*)'|`(Sign and [^`]*)`/g)) {
+    const said = quoted ?? templated;
+    assert.match(said, /^Sign and (\$\{first \? 'set' : 'propose'\}|[a-z]+)$/, `a label that says more than its verb: ${said}`);
+  }
+  // what the labels used to carry is said beside them
+  assert.match(PAGE, /Registering <span className="font-mono">\{accountId\}<\/span> as an owner sends one transaction with a fee of\{' '\}\s*\{formatNear\(config\.registrationFeeYocto\)\} NEAR/);
+  assert.match(PAGE, /creates the agent&apos;s wallet, owned by this account, and gives the\s+agent its key/);
+  assert.match(PAGE, /Starting the exit of generation \{owner\.generation\} sends one transaction to/);
   assert.match(PAGE, /with a fee of \{formatNear\(config\.exitFeeYocto\)\} NEAR/);
+  assert.match(PAGE, /One transaction cancels the pending exit \(nonce \{pendingExit\.nonce\}\)/);
+  assert.match(PAGE, /One transaction cancels the pending approver change \(nonce \{approverChange\.nonce\}\)/);
+  assert.match(PAGE, /`The exit window rises to \$\{formatWindow\(chosen \?\? 0\)\}/);
+  assert.match(PAGE, /`The exit window lowers to \$\{formatWindow\(chosen \?\? 0\)\}/);
+  assert.match(PAGE, /`The exit window stays \$\{formatWindow\(chosen \?\? 0\)\}/);
+  assert.match(PAGE, /as your exit approvers\./);
+  assert.match(PAGE, /You vote as <span className="font-mono">\{accountId\}<\/span>\./);
   assert.ok(!/yoctoNEAR'|yoctoNEAR`|NEAR`\}/.test(PAGE), 'an amount in a button label');
 });
 

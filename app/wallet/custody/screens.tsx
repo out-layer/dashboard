@@ -133,7 +133,7 @@ export function SignScreen(props: {
         </Banner>
       )}
       <Button disabled={busy || signDisabled} onClick={onSign}>
-        {waiting ? 'Waiting for your wallet…' : "Sign and make your agent's key"}
+        {waiting ? 'Waiting for your wallet…' : 'Sign and make'}
       </Button>
       {options}
     </Screen>

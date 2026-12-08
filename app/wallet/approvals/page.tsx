@@ -79,7 +79,7 @@ function WalletApprovalsContent() {
   const [success, setSuccess] = useState<string | null>(null);
   /** A payment to a new address that this page's approval let through: whether to list the address is the owner's next choice. */
   const [paidNewAddress, setPaidNewAddress] = useState<{ wallet: string; address: string } | null>(null);
-  const [approvingId, setApprovingId] = useState<string | null>(null);
+  const [voting, setVoting] = useState<{ id: string; vote: 'approve' | 'reject' } | null>(null);
   const [hasPolicies, setHasPolicies] = useState(false);
   /** Why the owner's wallets could not be read: shown instead of the list. */
   const [walletsUnread, setWalletsUnread] = useState<string | null>(null);
@@ -284,7 +284,7 @@ function WalletApprovalsContent() {
       return;
     }
 
-    setApprovingId(approvalId);
+    setVoting({ id: approvalId, vote });
     setError(null);
     setSuccess(null);
     setPaidNewAddress(null);
@@ -363,7 +363,7 @@ function WalletApprovalsContent() {
     } catch (err) {
       setError((err as Error).message);
     } finally {
-      setApprovingId(null);
+      setVoting(null);
     }
   };
 
@@ -626,19 +626,19 @@ function WalletApprovalsContent() {
                       <Button
                         variant="danger"
                         onClick={() => handleVote(approval.id, 'reject')}
-                        disabled={approvingId === approval.id}
+                        disabled={voting?.id === approval.id}
                       >
-                        Reject
+                        {voting?.id === approval.id && voting.vote === 'reject' ? 'Waiting for your wallet…' : 'Sign and reject'}
                       </Button>
                       <Button
                         onClick={() => handleVote(approval.id, 'approve')}
                         disabled={
-                          approvingId === approval.id ||
+                          voting?.id === approval.id ||
                           approval.op_check?.status !== 'match' ||
                           (approval.policy_text != null && !policyUpdateVotable(approval.policy_text))
                         }
                       >
-                        {approvingId === approval.id ? 'Processing...' : 'Approve'}
+                        {voting?.id === approval.id && voting.vote === 'approve' ? 'Waiting for your wallet…' : 'Sign and approve'}
                       </Button>
                     </div>
                   </div>

@@ -1,5 +1,6 @@
 'use client';
 
+import { AgentChip } from '@/components/ui/agent-chip';
 import { HashChip } from '@/components/ui/hash-chip';
 
 import Link from 'next/link';
@@ -169,7 +170,15 @@ export function PolicyLine({ text }: { text: string }) {
   if (parts.length === 1) return <>{text}</>;
   return (
     <>
-      {parts.map((part, i) => (i % 2 === 1 ? <HashChip key={i} value={part} className="align-baseline" /> : part))}
+      {parts.map((part, i) =>
+        i % 2 === 0 ? (
+          part
+        ) : /^[0-9a-f]{64}$|^0[sx][0-9a-fA-F]{40}$/.test(part) ? (
+          <AgentChip key={i} account={part} className="align-baseline" />
+        ) : (
+          <HashChip key={i} value={part} className="align-baseline" />
+        ),
+      )}
     </>
   );
 }

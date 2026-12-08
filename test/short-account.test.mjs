@@ -14,6 +14,9 @@ test('an ed25519 key is its implicit account: the hex of its 32 bytes', () => {
     assert.ok(isImplicitAccount(hex));
   }
   assert.equal(shortAccount('000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f'), '0001020…c1d1e1f');
+  assert.equal(shortAccount('0se920f85822122dbff6548dae73775f15dcfc60bf'), '0se920f…cfc60bf');
+  assert.equal(shortAccount('0xe920f85822122dbff6548dae73775f15dcfc60bf'), '0xe920f…cfc60bf');
+  assert.equal(shortAccount('bob.testnet'), 'bob.testnet');
 });
 
 test('a key written as the contract writes it, `ed25519:<64 hex>`, is its own implicit account', () => {

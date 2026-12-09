@@ -632,6 +632,10 @@ export default function ConnectorsDocsPage() {
  <code className="bg-card-muted px-1 rounded">owner:nonce:secret</code>, shown once — it is what the agent sends as{' '}
  <code className="bg-card-muted px-1 rounded">X-Payment-Key</code> on every call, and what{' '}
  <code className="bg-card-muted px-1 rounded">GET /subscription/status</code> reads to report what the key has left.
+ The answer comes once the deposit&apos;s transaction is sent; the key can spend the deposit once that top-up is final on chain
+ and credited, usually within 15 s. Until then a call answers <code className="bg-card-muted px-1 rounded">402</code> with{' '}
+ <code className="bg-card-muted px-1 rounded">available=0</code>: poll{' '}
+ <code className="bg-card-muted px-1 rounded">GET /payment-keys/balance</code> before the first call.
  </p>
  <p className="text-foreground mt-3">
  <strong>A subscription is bought for a key, by naming it.</strong> The purchase is an{' '}

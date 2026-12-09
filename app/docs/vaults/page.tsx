@@ -656,12 +656,29 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
             way you monitor a hot wallet.
           </li>
           <li>
+            <strong>Who can derive the per-vault master:</strong> only the
+            keystore while the vault is locked, and you after a finalized
+            recovery. <code>request_master</code> is a self-call, and the
+            vault&rsquo;s only key is one TEE function-call key on{' '}
+            <code>request_master</code>, derived inside the TEE. Before a
+            vault is marked verified the keystore checks, at one final
+            block, that its code hash is approved by the DAO and that it has
+            no full-access key and exactly that one key. On every request the
+            keystore checks <code>is_vault_verified</code> and that the vault
+            is still locked, and drops the cached master when either fails;
+            a DAO ban makes <code>is_vault_verified</code> return false.
+          </li>
+          <li>
  <strong>One TEE key:</strong> a vault of the current version holds a single TEE key, the
             one its deploy installs, and no method adds another while the
             vault is locked. A keystore upgrade changes nothing on the
             vault: every approved build derives the same key.
  <code>finalize_recovery</code> deletes it as part of the atomic
             key-swap.
+            Vaults deployed with an earlier approved version (v1.1 on mainnet) also carry{' '}
+            <code>propose_tee_key</code> and{' '}
+            <code>clear_unused_tee_keys</code>; the keystore signs with none
+            of the keys they add.
           </li>
         </ul>
       </section>

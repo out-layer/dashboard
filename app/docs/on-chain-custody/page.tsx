@@ -7,7 +7,7 @@ import { AnchorHeading, useHashNavigation } from '../sections/utils';
 const REFERENCE_DOC = 'https://github.com/out-layer/outlayer/blob/main/docs/ON_CHAIN_CUSTODY.md';
 const WALLET_CONTRACT = 'https://github.com/near/intents/tree/main/contracts/wallet';
 const WALLET_CONTRACT_VARIANT =
-  'https://github.com/out-layer/intents/tree/onchain-custody/contracts/wallet/signatures/two-key-ml-dsa-65';
+  'https://github.com/out-layer/intents/tree/d2e004de9c5bfbb9f5e2a01bdd17127a3620c405/contracts/wallet/signatures/two-key-ml-dsa-65';
 
 const codeStyle = { borderRadius: '0.5rem', fontSize: '0.875rem' };
 
@@ -193,13 +193,6 @@ export default function OnChainCustodyPage() {
   return (
     <div className="max-w-5xl">
       <h1 className="text-4xl font-bold mb-3">On-chain Custody</h1>
-      <div className="bg-card-muted border-l-4 border-border p-4 mb-6">
-        <p className="text-sm text-foreground">
-          <strong>Both networks:</strong> <code>https://api.outlayer.ai</code> (mainnet, keystore DAO <code>dao.outlayer.near</code>) and{' '}
-          <code>https://testnet-api.outlayer.ai</code> (testnet, <code>dao.outlayer.testnet</code>). A request&rsquo;s <code>chain_id</code> names its
-          network. Operations inside NEAR Intents are mainnet only.
-        </p>
-      </div>
       <p className="text-muted-foreground mb-4">
         An agent with on-chain custody keeps its main balance in a <strong>wallet contract</strong>: a NEAR account that runs the{' '}
         <a href={WALLET_CONTRACT_VARIANT} className="text-accent-text hover:underline" target="_blank" rel="noopener noreferrer">
@@ -288,6 +281,42 @@ export default function OnChainCustodyPage() {
             <C>SHA3-256(&quot;near:ml-dsa-65-pubkey-hash:v1&quot; ‖ public key)</C>, the handle NEAR stores for an ML-DSA-65 access
             key. A request carries each public key (1952 bytes) with its signature (3309 bytes), and the contract holds each key to
             its hash.
+          </li>
+        </ul>
+      </section>
+
+      <section id="agent-side" className="mb-10 scroll-mt-4">
+        <AnchorHeading id="agent-side">The agent&rsquo;s side</AnchorHeading>
+        <p className="text-foreground mb-4">
+          Give the agent the skill: it takes the agent through the setup, the operations and the refusals, and gives it the
+          words for every step that needs its owner. Paste this to the agent:
+        </p>
+        <SyntaxHighlighter language="text" style={vscDarkPlus} customStyle={codeStyle}>
+{`Set up OutLayer on-chain custody for your wallet: https://skills.outlayer.ai/agent-custody/references/on-chain-custody.md`}
+        </SyntaxHighlighter>
+        <p className="text-foreground mt-4 mb-2">
+          The agent makes its half in one of three ways; the steps, the checks, the statuses and the refusals are the same in all three:
+        </p>
+        <ul className="list-disc list-inside space-y-2 text-foreground mb-4">
+          <li>
+            <strong><C>@outlayer/sdk</C></strong> (JavaScript, TypeScript), 0.1.0-alpha.6 or later, Node 20.19 or later. The examples on
+            this page use it.
+          </li>
+          <li>
+            <strong>The <C>outlayer</C> CLI as a local signer</strong>, 0.2.6 or later: <C>outlayer wallet-contract</C> keeps the seed and
+            signs (<C>setup</C>, <C>collect</C>, <C>sign-request</C>, <C>sign</C>); the agent sends the HTTP requests itself. See 
+            <a href="https://skills.outlayer.ai/outlayer-cli/references/wallet-contract.md" className="text-accent-text hover:underline" target="_blank" rel="noopener noreferrer">
+              the CLI&rsquo;s wallet-contract guide
+            </a>
+            .
+          </li>
+          <li>
+            <strong>Its own ML-DSA-65 library</strong>, in any language: the headers, the signed bytes, the request&rsquo;s hash and a
+            Python sample checked against the test vectors are in 
+            <a href="https://skills.outlayer.ai/agent-custody/references/on-chain-custody-signing.md" className="text-accent-text hover:underline" target="_blank" rel="noopener noreferrer">
+              the signing guide
+            </a>
+            .
           </li>
         </ul>
       </section>

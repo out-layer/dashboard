@@ -796,6 +796,85 @@ near view worker.outlayer.near is_measurements_approved '{
         </div>
       </section>
 
+      {/* Physical security */}
+ <section className="mb-12">
+ <AnchorHeading id="physical-security">Physical Security of the Servers</AnchorHeading>
+
+ <p className="text-foreground mb-4">
+          Intel TDX protects a worker from the host&apos;s software: the operating system, the
+          hypervisor, an administrator with root. It does not protect against someone with hands on
+          the hardware — attacks that put a device on the memory bus (TEE.fail, 2025) are outside its
+          threat model. On our self-hosted nodes that side is covered by the data centre and by our
+          own monitoring.
+        </p>
+
+ <AnchorHeading id="physical-locations" level={3}>Where the servers are</AnchorHeading>
+
+ <p className="text-foreground mb-4">
+          Dedicated bare-metal servers (Dell PowerEdge R760), not shared hosts, in two certified
+          data centres:
+        </p>
+
+ <div className="overflow-x-auto mb-6">
+ <table className="min-w-full divide-y divide-border">
+ <thead className="bg-card-muted">
+              <tr>
+ <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase">Location</th>
+ <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase">Certifications</th>
+              </tr>
+            </thead>
+ <tbody className="bg-card divide-y divide-border">
+              <tr>
+ <td className="px-4 py-3 text-sm text-muted-foreground">Dallas, US</td>
+ <td className="px-4 py-3 text-sm text-muted-foreground">SOC 2 Type II, ISO 27001, PCI DSS, ISO 9001</td>
+              </tr>
+ <tr className="bg-card-muted">
+ <td className="px-4 py-3 text-sm text-muted-foreground">Amsterdam, NL</td>
+ <td className="px-4 py-3 text-sm text-muted-foreground">ISO 27001, PCI DSS, ISO 9001, Tier III</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+ <AnchorHeading id="physical-access" level={3}>Who can reach the hardware</AnchorHeading>
+
+ <ul className="list-disc list-inside space-y-2 text-foreground mb-6 ml-2">
+          <li>
+            The servers stand in locked cages. Only the provider&apos;s on-site engineers and the
+            facility operator&apos;s staff can enter them, and the facility is under video
+            surveillance around the clock.
+          </li>
+          <li>
+            No physical work is done on our servers — a part replaced, memory or a disk changed —
+            without our written approval in a support ticket. Planned maintenance is announced to us
+            before it starts and confirmed after it ends.
+          </li>
+          <li>
+            No part of a server is replaced, moved or added unless we asked for it.
+          </li>
+        </ul>
+
+ <AnchorHeading id="physical-monitoring" level={3}>What we watch ourselves</AnchorHeading>
+
+ <p className="text-foreground mb-4">
+          Every node reads its own management controller (BMC) once a minute and alerts the OutLayer
+          team at once when:
+        </p>
+
+ <ul className="list-disc list-inside space-y-2 text-foreground mb-4 ml-2">
+          <li>the chassis intrusion sensor reports the case opened;</li>
+          <li>the hardware event log is cleared, or a new entry appears in it;</li>
+          <li>the host boots;</li>
+          <li>the management controller stops answering.</li>
+        </ul>
+
+ <p className="text-foreground mb-6">
+          A daily heartbeat from each node confirms the watch itself is running, so silence is
+          noticed too. The serial number of every memory module is on record: a swapped module shows
+          up as a changed serial.
+        </p>
+      </section>
+
       {/* Related */}
  <section className="bg-card-muted rounded-lg p-6">
  <h3 className="text-lg font-semibold text-foreground mb-4">Related Documentation</h3>

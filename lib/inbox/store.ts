@@ -8,8 +8,10 @@
  *   for this origin and will not give out — not key bytes. This is what
  *   reads a task.
  * - the session's token, in localStorage. It lists tasks and rejects or
- *   deletes them; it reads nothing and acts on nothing. It is removed on
- *   sign-out, when the API says the session ended, and past its deadline.
+ *   deletes them, lists the wallets the account owns, and reads and prepares
+ *   their policies — a policy is stored only by the owner's own transaction.
+ *   It moves nothing. It is removed on sign-out, when the API says the
+ *   session ended, and past its deadline.
  *
  * Neither is a credential of a service or a wallet key: those never reach
  * storage here.

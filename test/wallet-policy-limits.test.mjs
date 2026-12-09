@@ -68,14 +68,16 @@ test('decimal amounts convert to minimal units and back, and refuse what the tok
 // The protected start, capability-owned types, the address list, the summary
 // ---------------------------------------------------------------------------
 
-import { protectedAgentPolicy, withAddresses, summarizePolicy, addressProblem, effectiveTransactionTypes } from '../lib/wallet-policy.ts';
+import { protectedAgentPolicy, protectedDailyWords, withAddresses, summarizePolicy, addressProblem, effectiveTransactionTypes } from '../lib/wallet-policy.ts';
 
 const WALLET = '71b24ed09bd36553f0bb2738ff59683113dd7bd82ed608b451bb1bd29dbdfae0';
 
 test('the protected start pays only the owner and the wallet, with no contract call and every other capability off', () => {
-  const form = protectedAgentPolicy({ ownerAccount: 'alice.near', walletAccount: WALLET, tokens: [USDC] });
+  const form = protectedAgentPolicy({ ownerAccount: 'alice.near', walletAccount: WALLET, usdc: { key: USDC, decimals: 6 } });
   const policy = buildPolicyRules(form, 'aa'.repeat(32));
   assert.deepEqual(policy.rules.addresses, { mode: 'whitelist', list: ['alice.near', WALLET] });
+  // 1 NEAR and 10 USDC a day, stored in yoctoNEAR and USDC's minimal units
+  assert.deepEqual(policy.rules.limits, { daily: { native: '1000000000000000000000000', [USDC]: '10000000' } });
   assert.deepEqual(policy.rules.transaction_types, ['transfer', 'intents_withdraw', 'intents_transfer', 'cross_chain_withdraw']);
   assert.deepEqual(policy.rules.allowed_tokens, ['native', USDC]);
   assert.deepEqual(policy.capabilities, {
@@ -86,6 +88,21 @@ test('the protected start pays only the owner and the wallet, with no contract c
   assert.deepEqual(policy.authorized_key_hashes, ['aa'.repeat(32)]);
   // And it reads back as itself.
   assert.deepEqual(parsePolicyResponse(policy, 'aa'.repeat(32)).form, form);
+});
+
+test('the protected start limits NEAR to 1 a day, and USDC to 10 a day in its own decimals when the catalog has it', () => {
+  const plain = protectedAgentPolicy({ ownerAccount: 'alice.near', walletAccount: WALLET });
+  assert.equal(plain.daily_limit, '1');
+  assert.deepEqual(plain.token_limits, []);
+  assert.deepEqual(buildPolicyRules(plain).rules.limits, { daily: { native: '1000000000000000000000000' } });
+  assert.deepEqual(buildPolicyRules(plain).rules.allowed_tokens, ['native']);
+  for (const [decimals, units] of [[6, '10000000'], [18, '10000000000000000000'], [0, '10']]) {
+    const form = protectedAgentPolicy({ ownerAccount: 'alice.near', walletAccount: WALLET, usdc: { key: USDC, decimals } });
+    assert.deepEqual(form.token_limits, [{ token: USDC, per_transaction: '', hourly: '', daily: units, monthly: '' }], `${decimals} decimals`);
+  }
+  for (const w of ['per_transaction_limit', 'hourly_limit', 'monthly_limit']) assert.equal(plain[w], '', w);
+  assert.equal(protectedDailyWords(false), '1 NEAR a day');
+  assert.equal(protectedDailyWords(true), '1 NEAR and 10 USDC a day');
 });
 
 test('a capability switch writes its type with it, and reads as on only when both halves are stored', () => {
@@ -129,12 +146,22 @@ test('an address is added once, only to a list that admits addresses', () => {
 });
 
 test('the summary says what the protected start permits and what is missing from it', () => {
-  const form = protectedAgentPolicy({ ownerAccount: 'alice.near', walletAccount: WALLET, tokens: [USDC] });
+  const form = protectedAgentPolicy({ ownerAccount: 'alice.near', walletAccount: WALLET, usdc: { key: USDC, decimals: 6 } });
   const label = (key) => (key === USDC ? { symbol: 'USDC', decimals: 6 } : null);
-  const bare = summarizePolicy(form, { approval: false, tokenLabel: label });
-  assert.deepEqual(bare.can, ['Send money only to the 2 listed addresses, on NEAR or another chain.']);
+  const start = summarizePolicy(form, { approval: false, tokenLabel: label });
+  assert.deepEqual(start.can, [
+    'Send money only to the 2 listed addresses, on NEAR or another chain.',
+    'NEAR: up to 1 per day.',
+    'USDC: up to 10 (10000000 minimal units) per day.',
+  ]);
+  assert.deepEqual(start.cautions, []);
+  assert.ok(start.cannot.includes('Call contracts.') && start.cannot.includes('Swap tokens.') && start.cannot.includes('Move a token that has no limit row.'));
+
+  const bare = summarizePolicy(
+    { ...form, daily_limit: '', token_limits: [{ token: USDC, per_transaction: '', hourly: '', daily: '', monthly: '' }] },
+    { approval: false, tokenLabel: label },
+  );
   assert.deepEqual(bare.cautions, ['NEAR has no limit.', 'USDC has no limit.']);
-  assert.ok(bare.cannot.includes('Call contracts.') && bare.cannot.includes('Swap tokens.') && bare.cannot.includes('Move a token that has no limit row.'));
 
   const limited = summarizePolicy(
     { ...form, daily_limit: '5', token_limits: [{ token: USDC, per_transaction: '20000000', hourly: '', daily: '100000000', monthly: '' }] },
@@ -142,7 +169,13 @@ test('the summary says what the protected start permits and what is missing from
   );
   assert.deepEqual(limited.cautions, []);
   assert.ok(limited.can.includes('NEAR: up to 5 per day.'));
-  assert.ok(limited.can.includes('USDC: up to 20 per transaction, 100 per day.'));
+  // a token's figure stands beside the minimal units the policy stores for it
+  assert.ok(limited.can.includes('USDC: up to 20 (20000000 minimal units) per transaction, 100 (100000000 minimal units) per day.'));
+  const scaledWrong = summarizePolicy(
+    { ...form, token_limits: [{ token: USDC, per_transaction: '20000000', hourly: '', daily: '', monthly: '' }] },
+    { approval: false, tokenLabel: () => ({ symbol: 'USDC', decimals: 18 }) },
+  );
+  assert.ok(scaledWrong.can.includes('USDC: up to 0.00000000002 (20000000 minimal units) per transaction.'));
 
   const open = summarizePolicy(DEFAULT_POLICY, { approval: false });
   assert.ok(open.cautions.includes('No address list: a leaked key can pay anyone, within the limits.'));

@@ -648,8 +648,13 @@ export function SecretsForm({
 
         const data = await response.json();
 
-        // Use all_keys from keystore response (authoritative source)
-        const allKeys: string[] = data.all_keys || [];
+        // The route answers the names it generated; the names sealed by hand
+        // are this form's own.
+        const generatedNames: string[] = data.all_keys || [];
+        const allKeys: string[] = [
+          ...(hasManualSecrets ? secretNames(plaintextSecrets) : []),
+          ...generatedNames,
+        ];
 
         setGeneratedKeys(allKeys);
 
@@ -1329,7 +1334,7 @@ export function SecretsForm({
             />
           )}
           {keptAccess === null && accessCondition.type === 'AllowAll' && sourceType === 'project' && (
- <p className="mt-2 text-xs text-warning-text">
+ <p className="mt-2 text-xs text-warning">
               Everyone: anyone who names this secret can run this project with it. Keep this only
               for the app&rsquo;s own credential named in its manifest; a personal secret should
               whitelist you and the agents you hand it to.

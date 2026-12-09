@@ -750,7 +750,7 @@ function VaultDetailPanel(props: {
             <tr className="border-b border-border">
               <td
                 className="py-1.5 pr-3 align-top text-muted-foreground"
-                title="The initial TEE function-call key the customer installed via AddKey in the atomic deploy. finalize_recovery deletes this (plus all registered_tee_keys) atomically when the customer hands the vault to a sovereign key."
+                title="The initial TEE function-call key the customer installed via AddKey in the atomic deploy. finalize_recovery deletes it atomically when the customer hands the vault to a sovereign key."
               >
                 Initial TEE key
               </td>
@@ -758,23 +758,23 @@ function VaultDetailPanel(props: {
                 {s.initial_tee_key ? (
                   <HashChip value={s.initial_tee_key} trim={12} />
                 ) : (
-                  <span className="text-faint-foreground">(none — legacy vault)</span>
+                  <span className="text-faint-foreground">(none)</span>
                 )}
               </td>
             </tr>
             <tr className={s.recovery ? 'border-b border-border' : ''}>
               <td
                 className="py-1.5 pr-3 align-top text-muted-foreground"
-                title="DAO-rotated TEE keys added via propose_tee_key. finalize_recovery deletes all of these atomically together with the initial TEE key."
+                title="TEE keys added to the vault after its deploy. A vault of the current version has none and cannot get one; an earlier version lets anyone add a keystore key the DAO approves. finalize_recovery deletes them together with the initial TEE key."
               >
-                Registered TEE keys (DAO rotated)
+                TEE keys added after deploy
               </td>
               <td className="py-1.5">
                 {s.registered_tee_keys.length}
                 {s.registered_tee_keys.length === 0 && report.safe && (
                   <span className="text-faint-foreground">
                     {' '}
-                    — none rotated; initial TEE key (above) is the active one
+                    — none; the initial TEE key (above) is the only one
                   </span>
                 )}
               </td>
@@ -885,14 +885,14 @@ near send <your_account> ${report.vaultId} ${(Number(VAULT_TOPUP_SUGGESTED_YOCTO
                 outlayer vault finalize-recovery {report.vaultId} &lt;your_new_pubkey&gt;
               </code>{' '}
               after the timer elapses. Generate the keypair locally via{' '}
-              <code className="rounded bg-card px-1">customer-recovery generate-key</code>.
+              <code className="rounded bg-card px-1">customer-recovery generate-key --key-file &lt;new file&gt;</code>.
             </>
           ) : (
             <>
               <strong className="text-foreground">Vault is unlocked.</strong> Recover the
               per-vault master locally with{' '}
               <code className="rounded bg-card px-1">
-                customer-recovery --vault-id {report.vaultId} --from-chain
+                customer-recovery --vault-id {report.vaultId} --from-chain --master-file &lt;new file&gt;
               </code>{' '}
               if you haven&rsquo;t already.
             </>

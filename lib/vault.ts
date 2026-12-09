@@ -15,6 +15,7 @@ import { actionCreators, GlobalContractIdentifier } from '@near-js/transactions'
 import { PublicKey } from '@near-js/crypto';
 
 import { getCoordinatorApiUrl, type NetworkType } from './api';
+import { teeKeyCheck } from './vault-tee-key';
 
 // ─── Base58 (NEAR `Base58CryptoHash` form) ───────────────────────────────
 //
@@ -681,16 +682,6 @@ export async function verifyVault(
     if (state.unlocked) {
       warnings.push('vault is UNLOCKED — parent has post-recovery key authority');
     }
-    // `registered_tee_keys` is the explicit DAO-gated allow-list
-    // populated by `propose_tee_key`. The INITIAL TEE function-call
-    // key from the atomic deploy lives only on the access-key list
-    // (check below), not in this vec, so an empty vec right after
-    // init is the normal state. Only flag it once the parent has
-    // unlocked the vault — at that point we expect at least one
-    // registered key, otherwise there's no path back into the TEE.
-    if (state.registered_tee_keys.length === 0 && state.unlocked) {
-      warnings.push('vault is unlocked but has no registered TEE keys');
-    }
     if (state.recovery) {
       warnings.push(`recovery in progress (${state.recovery.trigger})`);
     }
@@ -738,12 +729,35 @@ export async function verifyVault(
     }
   }
 
+  // While the vault is locked, its one `request_master` key is the key the
+  // keystore derives for it, and `initial_tee_key` names the same one.
+  let teeKeyOk = true;
+  if (state) {
+    const teeKeys = accessKeys
+      .filter(
+        (k) =>
+          k.permission.kind === 'FunctionCall' &&
+          k.permission.receiver_id === vaultId &&
+          k.permission.method_names.length === 1 &&
+          k.permission.method_names[0] === 'request_master',
+      )
+      .map((k) => k.public_key);
+    const derived = await deriveVaultTeeKey(network, vaultId).then(
+      (key) => ({ key }),
+      (e: Error) => ({ error: e.message }),
+    );
+    const check = teeKeyCheck(derived, state.unlocked, teeKeys, state.initial_tee_key);
+    teeKeyOk = check.ok;
+    warnings.push(...check.warnings);
+  }
+
   const safe =
     isVerified &&
     badKeys === 0 &&
     !!state &&
     !state.unlocked &&
-    codeHashApproved === true;
+    codeHashApproved === true &&
+    teeKeyOk;
 
   if (BigInt(info.amountYocto) < VAULT_LOW_BALANCE_YOCTO) {
     warnings.push(

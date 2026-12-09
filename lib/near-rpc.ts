@@ -9,9 +9,9 @@ export type NetworkType = 'testnet' | 'mainnet';
  */
 function getNearRpcUrl(network: NetworkType): string {
   if (network === 'mainnet') {
-    return process.env.NEXT_PUBLIC_MAINNET_RPC_URL || 'https://rpc.mainnet.near.org';
+    return process.env.NEXT_PUBLIC_MAINNET_RPC_URL || 'https://rpc.mainnet.fastnear.com';
   }
-  return process.env.NEXT_PUBLIC_TESTNET_RPC_URL || 'https://rpc.testnet.near.org';
+  return process.env.NEXT_PUBLIC_TESTNET_RPC_URL || 'https://rpc.testnet.fastnear.com';
 }
 
 /**
@@ -257,4 +257,68 @@ export async function sha256(message: string): Promise<string> {
   const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 
   return hashHex;
+}
+
+/** A view whose execution in the contract failed, with the VM's text (`result.error`). */
+export class ViewExecutionError extends Error {
+  readonly vmError: string;
+  constructor(method: string, vmError: string) {
+    super(`The view ${method} failed: ${vmError}`);
+    this.name = 'ViewExecutionError';
+    this.vmError = vmError;
+  }
+}
+
+/** The VM's text, as the NEAR RPC answers it, for a view of a method the contract does not have. */
+export const METHOD_NOT_FOUND = 'wasm execution failed with error: MethodResolveError(MethodNotFound)';
+
+/** Whether a view failed because the contract has no such method, and for no other reason. */
+export function isMethodNotFound(e: unknown): boolean {
+  return e instanceof ViewExecutionError && e.vmError === METHOD_NOT_FOUND;
+}
+
+/**
+ * Whether `accountId` has to be registered (NEP-145) on the token `tokenId`
+ * before it can receive it. A token without `storage_balance_of` has no
+ * storage to register; any other failure to read it is thrown.
+ */
+export async function needsStorageRegistration(
+  viewMethod: (params: { contractId: string; method: string; args?: Record<string, unknown> }) => Promise<unknown>,
+  tokenId: string,
+  accountId: string,
+): Promise<boolean> {
+  let storage: unknown;
+  try {
+    storage = await viewMethod({ contractId: tokenId, method: 'storage_balance_of', args: { account_id: accountId } });
+  } catch (e) {
+    if (isMethodNotFound(e)) return false;
+    throw e;
+  }
+  return !storage;
+}
+
+/**
+ * The value a `call_function` query answered, from the RPC's JSON body.
+ * Throws when the RPC answers an error, when the contract's execution failed
+ * (`result.error`), and when `result.result` is not the bytes of a JSON
+ * value. A view that returns `None` answers the bytes of `null`, read as
+ * `null`.
+ */
+export function viewQueryValue(data: unknown, method: string): unknown {
+  const body = (data ?? {}) as { error?: { message?: unknown }; result?: { error?: unknown; result?: unknown } };
+  if (body.error) {
+    throw new Error(typeof body.error.message === 'string' && body.error.message ? body.error.message : 'View method call failed');
+  }
+  if (body.result?.error !== undefined && body.result?.error !== null) {
+    throw new ViewExecutionError(method, String(body.result.error));
+  }
+  const bytes = body.result?.result;
+  if (!Array.isArray(bytes) || bytes.length === 0 || !bytes.every((b) => Number.isInteger(b) && b >= 0 && b <= 255)) {
+    throw new Error(`The view ${method} answered no value`);
+  }
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bytes)));
+  } catch {
+    throw new Error(`The view ${method} answered a value that is not JSON`);
+  }
 }

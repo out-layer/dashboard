@@ -270,7 +270,7 @@ outlayer vault init --name treasury --exit-window 7d`}
  <li>One transaction, five actions: <code>CreateAccount</code>{' + '}<code>Transfer 1 NEAR</code>{' + '}<code>UseGlobalContract(code_hash)</code>{' + '}<code>new(parent, keystore_dao, mpc_contract, initial_tee_pubkey, initial_exit_window)</code>{' + '}<code>AddKey(tee_pubkey, FCAK on vault.request_master)</code>.</li>
           <li>
  CLI/dashboard calls <code>POST /customer/register</code>            on the coordinator. The coordinator forwards to the
-            keystore-worker, which independently re-runs the five RPC
+            keystore-worker, which runs its own
             verification checks and signs <code>mark_vault_verified</code> on the DAO so the vault
  lands in <code>keystore-dao.verified_vaults</code>. <strong>No
             API key is minted at this step</strong> — vault init is
@@ -398,7 +398,7 @@ outlayer vault init --name treasury --exit-window 7d`}
         <SyntaxHighlighter language="bash" style={vscDarkPlus}>
 {`# Generate the new parent key locally before finalize:
 ./scripts/customer-recovery/target/release/customer-recovery generate-key \\
-    > ~/.outlayer-recovery/vault.alice.near.json
+    --key-file ~/.outlayer-recovery/vault.alice.near.json
 NEW_PUBKEY=$(jq -r .public_key ~/.outlayer-recovery/vault.alice.near.json)
 
 # Run the recovery (parent signs):
@@ -460,21 +460,21 @@ outlayer vault finalize-recovery             vault.alice.near "$NEW_PUBKEY"`}
         </p>
  <ul className="list-disc list-inside text-sm text-foreground mb-3 space-y-1">
           <li>
- <code>generate-key</code> &mdash; emit a fresh ed25519
-            keypair locally (used in the walkthrough to produce the
+ <code>generate-key --key-file &lt;new file&gt;</code> &mdash; write a
+            fresh ed25519 keypair to a file only you can read (used in the walkthrough to produce the
  new vault-owning key before <code>finalize_recovery</code>)
           </li>
           <li>
-            <code>derive-wallet-key --master &lt;hex&gt; --wallet-id
-            &lt;uuid&gt;</code> &mdash; re-derive a custody wallet&rsquo;s
+            <code>derive-wallet-key --wallet-id &lt;uuid&gt;</code> (the master
+            from <code>CUSTOMER_RECOVERY_MASTER</code>; private keys to <code>--keys-file</code>) &mdash; re-derive a custody wallet&rsquo;s
  ed25519 private key. <code>wallet_id</code> is the UUID
  the coordinator returned at <code>/register</code> time;
             keep a backup. Re-deriving offline produces the same
             NEAR implicit address the keystore was serving.
           </li>
           <li>
-            <code>decrypt-secret --master &lt;hex&gt; --seed &lt;s&gt;
-            --ciphertext-base64 &lt;b64&gt;</code> &mdash; locally
+            <code>decrypt-secret --seed &lt;s&gt; --ciphertext-base64
+            &lt;b64&gt;</code> (the master from <code>CUSTOMER_RECOVERY_MASTER</code>) &mdash; locally
             decrypt an on-chain secret. Auto-detects ECIES v1 (current
             CLI / dashboard format) vs legacy ChaCha20-Poly1305
             (pre-v0.2 CLI). The ciphertext comes from <code>get_secrets(accessor, profile, owner)</code> on the
@@ -503,10 +503,11 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
   ./scripts/customer-recovery/target/release/customer-recovery \\
     --vault-id vault.alice.near \\
     --from-chain \\
+    --master-file ~/.outlayer-recovery/vault.alice.near.master \\
     --rpc-url https://rpc.mainnet.fastnear.com \\
     --mpc-contract v1.signer \\
     --nearblocks-url https://api.nearblocks.io
-# stdout: master_hex=<64 hex>`}
+# the master is written to that file (mode 0600), not printed`}
         </SyntaxHighlighter>
 
  <div className="bg-card-muted border border-border rounded p-3 mt-4 text-sm text-foreground">
@@ -591,8 +592,8 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
  <AnchorHeading id="verify">End-user verification</AnchorHeading>
  <p className="mb-3">
           Anyone can verify a vault&rsquo;s state without deploying or
-          signing anything. The CLI runs five defense-in-depth
-          checks against on-chain state:
+          signing anything. The CLI runs six checks: five against on-chain state, and
+          one against the key the keystore derives for the vault:
         </p>
         <SyntaxHighlighter language="bash" style={vscDarkPlus}>
 {`outlayer vault verify vault.alice.near`}
@@ -603,6 +604,7 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
  <li><code>vault.get_state()</code> matches the network&rsquo;s expected keystore_dao + mpc_contract ids and is not unlocked.</li>
  <li>The on-chain access keys are bounded and TEE-only — no full-access key, no out-of-scope FCAK.</li>
  <li><code>registered_tee_keys</code> is a subset of the account&rsquo;s access keys.</li>
+ <li>While the vault is locked it holds one <code>request_master</code> key, that key is the one the keystore derives for the vault, and <code>initial_tee_key</code> names it.</li>
         </ol>
  <p className="text-sm text-muted-foreground mt-3">
  Red flags: vault is <strong>banned</strong> (<code>is_vault_verified</code> returns false even after
@@ -654,22 +656,12 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
             way you monitor a hot wallet.
           </li>
           <li>
- <strong>Race-attack protection:</strong> a malicious customer
-            who tries to also-derive the per-vault master with a backup
-            key sneaked into the deploy is detected by the OutLayer
-            monitor (Phase 8) and banned automatically. The DAO ban
- applies retroactively — view-call <code>is_vault_verified </code>
-            returns false even though the vault was once verified.
-          </li>
-          <li>
- <strong>TEE worker rotation:</strong> the vault contract caps
-            registered TEE keys at 32. Each keystore-worker upgrade
- registers a new key via <code>propose_tee_key</code>            (permissionless, but the contract&rsquo;s callback
- cross-checks <code>keystore-dao.is_keystore_approved</code>
-            before committing — non-approved adds are rolled back).
-            Parents can retire stale keys with <code>clear_unused_tee_keys(vec![pubkey, ...])</code>            (parent-only; typo-guarded — panics on unknown keys).
- <code>finalize_recovery</code> deletes the entire registered
-            set atomically as part of the atomic key-swap.
+ <strong>One TEE key:</strong> a vault of the current version holds a single TEE key, the
+            one its deploy installs, and no method adds another while the
+            vault is locked. A keystore upgrade changes nothing on the
+            vault: every approved build derives the same key.
+ <code>finalize_recovery</code> deletes it as part of the atomic
+            key-swap.
           </li>
         </ul>
       </section>

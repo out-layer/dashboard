@@ -44,9 +44,21 @@ export function getWalletKey(walletPubkey: string): string | null {
   return store[walletPubkey]?.apiKey ?? null;
 }
 
+/** The wallet pubkeys this browser saved `apiKey` for. */
+export function walletsSavedForKey(apiKey: string): string[] {
+  return Object.entries(load())
+    .filter(([, stored]) => stored?.apiKey === apiKey)
+    .map(([walletPubkey]) => walletPubkey);
+}
+
 /** Get all saved wallet keys */
 export function getAllWalletKeys(): Record<string, StoredKey> {
   return load();
+}
+
+/** A saved key as a page shows it: its first 4 characters and its length, never the rest. */
+export function maskedWalletKey(apiKey: string): string {
+  return `${apiKey.slice(0, 4)}… (${apiKey.length} characters)`;
 }
 
 /** Remove a saved key */

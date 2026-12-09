@@ -6,11 +6,14 @@ import { getCoordinatorApiUrl } from '@/lib/api';
 import { useNearWallet } from '@/contexts/NearWalletContext';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { checkOpAgainstHash, type OpCheck } from '@/lib/approval-hash';
+import { checkOpAgainstHash, voteText, type OpCheck } from '@/lib/approval-hash';
 import { AgentChip } from '@/components/ui/agent-chip';
 import { implicitAccountOf } from '@/lib/short-account';
 import { getWalletKey } from '@/lib/wallet-keys';
-import { readWalletPolicy, unlistedDestination, paymentDestination } from '@/lib/approval-address';
+import { unlistedDestination, paymentDestination } from '@/lib/approval-address';
+import { checkPolicyUpdateText, isPolicyUpdate, policyUpdateVotable, readPolicyOnChain, type PolicyUpdateText } from '@/lib/wallet-policy';
+import { PolicyUpdateTextView } from '@/components/wallet/PolicyUpdateText';
+import { getVaultNetworkConfig } from '@/lib/vault';
 
 interface ApprovalDetail {
   id: string;
@@ -27,6 +30,8 @@ interface ApprovalDetail {
   required_approvals: number;
   status: string;
   expires_at: string;
+  /** `expires_at` in unix seconds, bound into the vote: no vote counts after it. */
+  valid_until: number;
   created_at: string;
   approvers: {
     approver_id: string;
@@ -50,7 +55,7 @@ function ApprovalDetailContent() {
   const router = useRouter();
   const approvalId = params.id as string;
 
-  const { network, contractId, signMessage, isConnected } = useNearWallet();
+  const { accountId, network, contractId, viewMethod, signMessage, isConnected } = useNearWallet();
   const coordinatorUrl = getCoordinatorApiUrl(network);
 
   const [approval, setApproval] = useState<ApprovalDetail | null>(null);
@@ -61,8 +66,12 @@ function ApprovalDetailContent() {
   const [success, setSuccess] = useState<string | null>(null);
   /** The address this operation pays, when the wallet's address list does not name it. */
   const [newAddress, setNewAddress] = useState<string | null>(null);
+  /** Why the wallet's policy is not used for the note about a new address: it did not verify, or could not be read. */
+  const [policyFailure, setPolicyFailure] = useState<string | null>(null);
   /** The operation ran on this page's approval: where to go next is the owner's choice. */
   const [executed, setExecuted] = useState(false);
+  /** A policy update's new policy, held to the hash the vote signs; `null` for any other approval. */
+  const [policyText, setPolicyText] = useState<PolicyUpdateText | null>(null);
 
   const loadApproval = useCallback(async () => {
     if (!approvalId) return;
@@ -81,18 +90,44 @@ function ApprovalDetailContent() {
       // Hashed here, on load — not on click, where nothing may be awaited before
       // the wallet opens. See lib/approval-hash.
       const check = await checkOpAgainstHash(data.op_canonical, data.request_hash);
+      // A new policy's text is shown only under the keystore's statement over the hash the vote signs.
+      setPolicyText(
+        check.status === 'match' && isPolicyUpdate(data.request_type, check.op)
+          ? await checkPolicyUpdateText({
+              op: check.op,
+              requestData: data.request_data,
+              daoId: getVaultNetworkConfig(network).keystoreDaoId,
+              contractId,
+              viewMethod,
+            })
+          : null,
+      );
       setOpCheck(check);
       setApproval(data);
       // Judged on the operation the hash was tied to, read with the key this browser holds.
       const walletKey = check.status === 'match' && paymentDestination(check.op) ? getWalletKey(data.wallet_pubkey) : null;
-      const policy = walletKey ? await readWalletPolicy(coordinatorUrl, walletKey) : null;
-      setNewAddress(check.status === 'match' ? unlistedDestination(policy, check.op) : null);
+      // The policy is the one on chain, read through this page's own RPC and
+      // shown only under the keystore's statement; one that does not verify
+      // is said to be so, and judges nothing.
+      const policy = walletKey
+        ? await readPolicyOnChain({
+            coordinatorUrl,
+            credential: { bearer: walletKey },
+            daoId: getVaultNetworkConfig(network).keystoreDaoId,
+            contractId,
+            walletPubkey: data.wallet_pubkey,
+            owner: accountId ?? '',
+            viewMethod,
+          }).catch((err: Error) => err)
+        : null;
+      setPolicyFailure(policy instanceof Error ? policy.message : null);
+      setNewAddress(check.status === 'match' && !(policy instanceof Error) ? unlistedDestination(policy, check.op) : null);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, [approvalId, coordinatorUrl]);
+  }, [approvalId, coordinatorUrl, network, contractId, viewMethod, accountId]);
 
   useEffect(() => {
     loadApproval();
@@ -106,6 +141,10 @@ function ApprovalDetailContent() {
     // Rejecting needs no such proof: it moves nothing.
     if (vote === 'approve' && opCheck?.status !== 'match') {
       setError('The operation shown could not be matched to the hash you would sign. Nothing was signed.');
+      return;
+    }
+    if (vote === 'approve' && policyText != null && !policyUpdateVotable(policyText)) {
+      setError('This policy change cannot be held to the chain, or is not for its next version: approve is off. Nothing was signed.');
       return;
     }
 
@@ -122,9 +161,9 @@ function ApprovalDetailContent() {
       const nonceBytes = crypto.getRandomValues(new Uint8Array(32));
       const nonceBase64 = Buffer.from(nonceBytes).toString('base64');
 
-      // Build message: "{vote}:{approval_id}:{wallet_pubkey}:{request_hash}" (all from the API).
-      // wallet_pubkey binds the vote to THIS wallet (no cross-wallet replay).
-      const message = `${vote}:${approval.id}:${approval.wallet_pubkey}:${approval.request_hash}`;
+      // "{vote}:{approval_id}:{wallet_pubkey}:{request_hash}:{valid_until}" (all from the API):
+      // bound to THIS wallet and to the approval's end, after which the vote counts for nothing.
+      const message = voteText(vote, approval);
 
       // Sign with NEAR wallet (NEP-413)
       const signed = await signMessage({
@@ -236,7 +275,9 @@ function ApprovalDetailContent() {
                 }`}>
                   {approval.status.toUpperCase()}
                 </span>
- <span className="text-sm text-muted-foreground">{approval.request_type}</span>
+ <span className="text-sm text-muted-foreground">
+                  {approval.request_type === 'wallet_contract' ? 'wallet contract operation' : approval.request_type}
+                </span>
               </div>
  <span className="text-sm text-faint-foreground">
                 {approval.approvers?.filter((a) => a.approver_role === 'signer').length || 0} / {approval.required_approvals} approved
@@ -277,29 +318,58 @@ function ApprovalDetailContent() {
               produce below covers request_hash = sha256(canonical_json(op)). */}
  <div className="bg-card border border-border rounded-lg p-6 border border-border">
  <h2 className="text-lg font-semibold text-foreground mb-3">Operation</h2>
- <pre className="bg-card-muted rounded p-4 text-sm text-foreground overflow-x-auto">
-              {JSON.stringify(opCheck?.status === 'match' ? opCheck.op : approval.request_data, null, 2)}
-            </pre>
-            {typeof approval.request_data?.amount_out === 'string' && (
- <p className="text-sm text-foreground mt-2">
-                The amount in the operation above is a ceiling, not what will be spent. The request asks to deliver
-                exactly <code className="bg-card-muted px-1 rounded">{approval.request_data.amount_out}</code> of the
-                destination token for no more than that ceiling; what the quote does not need comes back to the
-                wallet. Your signature covers the ceiling, and the spending limit counts it.
-              </p>
-            )}
             {opCheck?.status === 'match' ? (
- <p className="text-xs text-faint-foreground mt-2">
-                Checked in this browser: the request hash is the sha256 of the operation above.
-              </p>
+              <>
+                {approval.request_type === 'wallet_contract' && (
+                  <p className="text-sm text-foreground mb-3">
+                    An operation of the wallet contract{' '}
+                    <code className="bg-card-muted px-1 rounded break-all">{String(approval.request_data?.wallet_contract ?? '')}</code>{' '}
+                    (on-chain custody), which the agent named{' '}
+                    <code className="bg-card-muted px-1 rounded break-all">{String(approval.request_data?.id ?? '')}</code>. The
+                    funds move from that account, not from the agent&rsquo;s own. Approving sends nothing by itself: the agent asks
+                    for the operation again within 24 hours of this request, the enclave checks the votes and signs its half, and
+                    the agent signs last.
+                  </p>
+                )}
+                <pre className="bg-card-muted rounded p-4 text-sm text-foreground overflow-x-auto">{JSON.stringify(opCheck.op, null, 2)}</pre>
+                {policyText && <PolicyUpdateTextView text={policyText} />}
+                {typeof approval.request_data?.amount_out === 'string' && (
+                  <p className="text-sm text-foreground mt-2">
+                    The amount in the operation above is a ceiling, not what will be spent. The request asks to deliver
+                    exactly <code className="bg-card-muted px-1 rounded">{approval.request_data.amount_out}</code> of the
+                    destination token for no more than that ceiling; what the quote does not need comes back to the
+                    wallet. Your signature covers the ceiling, and the spending limit counts it.
+                  </p>
+                )}
+                <p className="text-xs text-faint-foreground mt-2">
+                  Checked in this browser: the request hash is the sha256 of the operation above.
+                </p>
+              </>
             ) : (
- <p className="text-sm text-destructive-text mt-2">
-                {opCheck?.status === 'mismatch'
-                  ? 'Do not approve: the hash you would sign is NOT the hash of the operation the server describes. Showing the request data.'
-                  : 'This request carries no canonical operation to check the hash against, so it cannot be approved from this page. Showing the request data.'}
-              </p>
+              // A refused request shows nothing it carries: only why, and which request it is.
+              <>
+                <p className="text-sm text-destructive-text">
+                  {opCheck?.status === 'mismatch'
+                    ? 'Do not approve: the hash you would sign is NOT the hash of the operation the server describes. Nothing the request carries is shown.'
+                    : 'Do not approve: this request carries no canonical operation to check the hash against, so it cannot be approved from this page. Nothing the request carries is shown.'}
+                </p>
+                <p className="text-xs text-faint-foreground mt-2">
+                  Request <code className="bg-card-muted px-1 rounded break-all">{approval.id}</code>, type{' '}
+                  <code className="bg-card-muted px-1 rounded break-all">{approval.request_type}</code>
+                </p>
+              </>
             )}
           </div>
+
+          {policyFailure && (
+ <div className="bg-warning/10 border border-warning/30 rounded-md p-4">
+ <p className="text-sm font-medium text-foreground">This wallet&apos;s policy is not shown</p>
+ <p className="mt-1 text-sm text-muted-foreground">
+                {policyFailure} Whether the address this pays is on the wallet&apos;s address list is not known here: read
+                the address before you approve.
+              </p>
+            </div>
+          )}
 
           {newAddress && (
  <div className="bg-warning/10 border border-warning/30 rounded-md p-4">
@@ -360,14 +430,19 @@ function ApprovalDetailContent() {
                 disabled={voting !== null || !isConnected}
  className="px-6 py-3 border border-destructive/40 text-destructive-text rounded-lg font-medium hover:bg-destructive/10 disabled:opacity-50"
               >
-                {voting === 'reject' ? 'Rejecting...' : 'Reject'}
+                {voting === 'reject' ? 'Waiting for your wallet…' : 'Sign and reject'}
               </button>
               <button
                 onClick={() => handleVote('approve')}
-                disabled={voting !== null || !isConnected || opCheck?.status !== 'match'}
+                disabled={
+                  voting !== null ||
+                  !isConnected ||
+                  opCheck?.status !== 'match' ||
+                  (policyText != null && !policyUpdateVotable(policyText))
+                }
  className="px-6 py-3 bg-accent text-on-accent rounded-lg font-medium disabled:opacity-50"
               >
-                {voting === 'approve' ? 'Approving...' : 'Approve'}
+                {voting === 'approve' ? 'Waiting for your wallet…' : 'Sign and approve'}
               </button>
             </div>
           )}

@@ -177,6 +177,12 @@ export const SECTIONS = [
           'Creating payment keys, key format, restrictions, balance management, rate limits, security practices',
       },
       {
+        title: 'On-chain Custody',
+        path: '/docs/on-chain-custody',
+        summary:
+          'An agent whose main balance lies in a wallet contract on NEAR that executes a request only under two ML-DSA-65 signatures, the agent\'s own key and a key in the enclave, so on an account with no access key (the default) every move out of it needs a post-quantum signature of the agent\'s key: its conditions, when to choose it, the setup the owner completes from a link, running an operation with the SDK, statuses, approvals, limits, the working account, leaving',
+      },
+      {
         title: 'Personal Account Binding',
         path: '/docs/account-binding',
         summary:
@@ -307,6 +313,7 @@ export const FULL_TEXT_SOURCES = [
   { path: 'docs/PAYMENT_CHECKS.md', title: 'Payment Checks' },
   { path: 'docs/outlayer-custody-advantages.md', title: 'Custody Design Rationale' },
   { path: 'docs/NON_CUSTODIAL.md', title: 'What OutLayer Can and Cannot Do (Trust Model)' },
+  { path: 'docs/ON_CHAIN_CUSTODY.md', title: 'On-chain Custody: an Agent with a Wallet Contract' },
 
   { path: 'docs/EXITS.md', title: 'Leaving OutLayer with Your Keys: the Two Exits' },
   { path: 'docs/OWNER_EXIT.md', title: 'Owner Exit through the Keystore DAO' },

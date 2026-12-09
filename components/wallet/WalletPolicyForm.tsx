@@ -29,6 +29,17 @@ export interface WalletPolicyFormProps {
   apiKeyHash?: string;
   knownKeyHashes?: Map<string, string>;
   onSaveKey?: (apiKey: string) => void;
+  /** Whether the policy being written leaves this browser's key out, and how to change that. */
+  browserKeyDropped?: boolean;
+  onDropBrowserKey?: (drop: boolean) => void;
+  /** A wallet contract's agent: its API keys sit under Advanced, not among the steps. */
+  keysInAdvanced?: boolean;
+  /** The policy's API keys are edited in another form of the page: none here. */
+  noKeys?: boolean;
+  /** How the address list tags `walletAccount`. */
+  walletTag?: string;
+  /** The agent's wallet contract, when it has one: the site puts it outside the limits, which Advanced does not count as a change. */
+  walletContract?: string | null;
   /** The "When must it ask you first?" section: its state is the page's. */
   approval: ReactNode;
   /** The raw JSON editor, in a fold of its own under the form. */
@@ -112,10 +123,29 @@ export function WalletPolicyForm({
   apiKeyHash,
   knownKeyHashes,
   onSaveKey,
+  browserKeyDropped,
+  onDropBrowserKey,
+  keysInAdvanced,
+  noKeys = false,
+  walletTag = 'this wallet',
+  walletContract,
   approval,
   jsonEditor,
 }: WalletPolicyFormProps) {
   const update = (patch: Partial<PolicyForm>) => onChange({ ...policyForm, ...patch });
+  const keysHint =
+    'The API keys the policy names are the only ones that work once it is stored. The key this browser uses is named unless you remove it.';
+  const keys = (
+    <AuthorizedKeysSection
+      additionalKeyHashes={policyForm.additional_key_hashes}
+      onChangeHashes={(hashes) => update({ additional_key_hashes: hashes })}
+      apiKeyHash={apiKeyHash}
+      knownKeyHashes={knownKeyHashes}
+      onSaveKey={onSaveKey}
+      browserKeyDropped={browserKeyDropped}
+      onDropBrowserKey={onDropBrowserKey}
+    />
+  );
   const [newAddress, setNewAddress] = useState('');
   const [addressError, setAddressError] = useState<string | null>(null);
 
@@ -133,7 +163,7 @@ export function WalletPolicyForm({
     if (!list.some((a) => sameAddress(a, address))) update({ addresses: [...list, address].join(', ') });
   };
   const tagOf = (address: string): string | null =>
-    ownerAccount && sameAddress(address, ownerAccount) ? 'you' : walletAccount && sameAddress(address, walletAccount) ? 'this wallet' : null;
+    ownerAccount && sameAddress(address, ownerAccount) ? 'you' : walletAccount && sameAddress(address, walletAccount) ? walletTag : null;
 
   const types = policyForm.transaction_types.split(',').map((t) => t.trim()).filter(Boolean);
   const hasTypeRule = policyForm.transaction_types.trim() !== '';
@@ -150,6 +180,8 @@ export function WalletPolicyForm({
     policyForm.max_per_hour !== '',
     policyForm.webhook_url !== '',
     policyForm.refund_addresses.length > 0,
+    // The wallet contract outside the limits is the site's start, not a change.
+    policyForm.exempt_addresses.split(',').some((a) => a.trim() && !(walletContract && sameAddress(a, walletContract))),
   ].filter(Boolean).length;
 
   return (
@@ -439,19 +471,11 @@ export function WalletPolicyForm({
           </div>
         </Section>
 
-        <Section
-          step={5}
-          title="Which keys run the wallet?"
-          hint="The API keys the policy names are the only ones that work once it is stored. The key you are using is always named."
-        >
-          <AuthorizedKeysSection
-            additionalKeyHashes={policyForm.additional_key_hashes}
-            onChangeHashes={(hashes) => update({ additional_key_hashes: hashes })}
-            apiKeyHash={apiKeyHash}
-            knownKeyHashes={knownKeyHashes}
-            onSaveKey={onSaveKey}
-          />
-        </Section>
+        {!keysInAdvanced && !noKeys && (
+          <Section step={5} title="Which keys run the wallet?" hint={keysHint}>
+            {keys}
+          </Section>
+        )}
       </div>
 
       <details className="rounded-lg border border-border">
@@ -459,6 +483,29 @@ export function WalletPolicyForm({
           Advanced{advancedChanged > 0 ? ` · ${advancedChanged} set` : ''}
         </summary>
         <div className="grid items-start gap-x-10 gap-y-8 border-t border-border p-4 [grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr))]">
+          <div>
+            <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              Not counted in the limits
+              <InfoHint text="A transfer, intents withdrawal or intents transfer on NEAR to these accounts is outside the limits, the hourly count and the approvals — the way money returns to the wallet contract. A withdrawal to another chain and a contract call are counted. Each must also be on the address list." />
+            </h3>
+            <input
+              type="text"
+              aria-label="Addresses not counted in the limits"
+              value={policyForm.exempt_addresses}
+              onChange={(e) => update({ exempt_addresses: e.target.value })}
+              placeholder="0s…, owner.near"
+              className={`${FIELD} font-mono`}
+            />
+          </div>
+          {keysInAdvanced && !noKeys && (
+            <div>
+              <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
+                API keys
+                <InfoHint text={keysHint} />
+              </h3>
+              {keys}
+            </div>
+          )}
           <div>
             <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
               Kinds of operation
@@ -559,7 +606,7 @@ export function WalletPolicyForm({
           <div>
             <h3 className="mb-2 flex items-center gap-1.5 text-sm font-semibold text-foreground">
               When
-              <InfoHint text="Hours and days in UTC when the wallet signs. Outside them every operation is refused." />
+              <InfoHint text="Hours and days in UTC when the wallet signs: from the first hour up to, not including, the second. 9 to 17 is nine to five; 22 to 6 runs over midnight. Leave the hours empty for the whole day. Outside them every operation is refused." />
             </h3>
             <div className="grid grid-cols-2 gap-3">
               <div>
@@ -575,11 +622,11 @@ export function WalletPolicyForm({
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-medium text-muted-foreground">To hour (0–24)</label>
+                <label className="mb-1 block text-xs font-medium text-muted-foreground">To hour (0–23), not included</label>
                 <input
                   type="number"
                   min="0"
-                  max="24"
+                  max="23"
                   value={policyForm.allowed_hours_end}
                   onChange={(e) => update({ allowed_hours_end: e.target.value })}
                   placeholder="any"
@@ -638,7 +685,7 @@ export function WalletPolicyForm({
                   className={FIELD}
                 />
                 {policyForm.raw_sign_chains.split(',').some((c) => c.trim().toLowerCase() === 'near') && (
-                  <p className="flex items-start gap-1.5 text-xs text-warning-text">
+                  <p className="flex items-start gap-1.5 text-xs text-warning">
                     <WarningIcon />
                     With near listed, a raw signature is any NEAR transaction of this wallet.
                   </p>
@@ -669,7 +716,7 @@ export function WalletPolicyForm({
                   </>
                 }
               >
-                <p className="flex items-start gap-1.5 text-xs text-warning-text">
+                <p className="flex items-start gap-1.5 text-xs text-warning">
                   <WarningIcon />
                   A key added this way outlives every later change to this policy.
                 </p>

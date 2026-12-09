@@ -2,7 +2,11 @@
 
 Every page is built the same way. If a screen deviates from this file, the screen
 is wrong — fix the screen or propose a change here first. A connector's policy
-page follows `POLICY_DESIGN.md` on top of this file.
+page and the wallet policy pages follow `POLICY_DESIGN.md` on top of this file;
+the owner's wallet flows — the owner exit and its link, the setup of an agent's
+wallet contract, a fund link, Wallets, Approvals — follow this file through the
+shared parts in `components/wallet/OwnerPageParts.tsx` and
+`components/wallet/PolicyPageParts.tsx`.
 
 ## Principles
 
@@ -14,10 +18,12 @@ page follows `POLICY_DESIGN.md` on top of this file.
    Attestation chips share it on purpose: proof IS the brand.
 4. **Density over air.** Cloudflare-grade: 13–14px UI text, compact paddings,
    `tabular-nums` on every number that can be compared.
-5. **Navigation lives in the shell only.** Pages never render links that
-   duplicate the sidebar (no "Approvals / Audit" headers inside pages).
-   In-page links point only to things the sidebar does NOT have (docs anchors,
-   external explorers, detail pages).
+5. **Navigation lives in the shell only.** Pages render no navigation rows and
+   no headers of links ("Approvals / Audit"). A link to a sidebar page is
+   allowed inside a sentence that says why to go there ("votes are given on
+   the Approvals page", "remove them on Wallets"). Other in-page links point
+   to what the sidebar does not have: docs anchors, external explorers,
+   detail pages.
 
 ## Page skeleton
 
@@ -28,7 +34,7 @@ order — nothing above the header, nothing wraps the page in a width container:
 <div className="w-full">
   {/* 1. Header — ALWAYS components/ui/page-header.tsx, never a raw h1 */}
   <PageHeader
-    title="Page name"                    // = sidebar label, exactly
+    title="Page name"                    // = sidebar label, or the page's task
     description="One factual sentence."
     action={<Button onClick={...}>Create thing</Button>}  // optional, ONE
   />
@@ -39,7 +45,10 @@ order — nothing above the header, nothing wraps the page in a width container:
 </div>
 ```
 
-- Page name matches the sidebar label exactly ("Wallets", not "Manage Wallets").
+- A page in the sidebar is named by its label exactly ("Wallets", not "Manage
+  Wallets"). A page that is not in the sidebar names its task: "Agent policy",
+  "Agent policies", "Set up your agent's wallet", "Create a wallet for your
+  agent".
 - The wallet gate is ALWAYS `<RequireWallet subject="…" />` — never bespoke.
 - `PageHeader` carries the brand "layer shift" mark: a faint base stroke and
   the same stroke in amber, moved out in front (the » of the wordmark,
@@ -67,6 +76,7 @@ order — nothing above the header, nothing wraps the page in a width container:
 | Tables, tile grids (`MetricCard` rows), charts | full width |
 | Reading columns: lists of detail cards (approvals, wallets) | `max-w-3xl` |
 | Informational plates ("About …", "How it works") | `max-w-3xl` |
+| Feedback banners, `Section` cards of a flow | `max-w-3xl` |
 | Form CARD/section | full width |
 | Individual inputs, selects, textareas inside it | `max-w-xl` |
 | Modals | `max-w-md` (forms) / `max-w-4xl` (viewers) |
@@ -79,10 +89,10 @@ only inside table cells and the anonymous product home.)
 | Role | Token | Used for | Never for |
 |---|---|---|---|
 | Accent | `accent` / `accent-text` / `on-accent` | primary buttons, links, active nav, attestation chips | success/error states |
-| Success | `success` / `success-text` | completed states, positive semantic actions (Unfreeze) | decoration, links |
+| Success | `success` / `success-text` | completed states, success banners and badges | decoration, links, buttons |
 | Destructive | `destructive` / `destructive-text` | errors, dangerous actions (Freeze, Reject) | emphasis |
 | Warning | `warning` | genuine cautions — ALWAYS with an icon or explicit label | info plates, hints |
-| Info | `info` | informational states (FROZEN chip) | buttons, decoration |
+| Info | `info` | informational states ("Frozen by its policy" badge), info banners | buttons, decoration |
 | Neutrals | `foreground` / `muted-foreground` / `faint-foreground`, `card` / `card-muted`, `border` / `border-strong` | everything else | — |
 
 Hints and "About" content are NEUTRAL (`bg-card-muted border-border`), not blue
@@ -90,16 +100,34 @@ or yellow.
 
 ## Elements (the only sanctioned variants)
 
-**Buttons** — use `components/ui/button.tsx` or its exact classes. One primary
-per view.
-- Primary: `bg-accent text-on-accent hover:bg-accent-hover` + `text-sm font-semibold rounded-lg px-4 py-2`.
+**Buttons** — only `<Button>` or `buttonVariants()` from
+`components/ui/button.tsx`; a link that looks like a button takes
+`buttonVariants()` too. No hand-written button classes. One primary per view.
+- `default` (primary): `bg-accent text-on-accent hover:bg-accent-hover`.
   `--on-accent` is WHITE (both themes) and `--accent-hover` is a DARKER amber —
   hover deepens the button, never lightens it (white label stays crisp).
-- Secondary: `border border-border-strong text-foreground hover:border-accent hover:text-accent-text`
-- Danger: `border border-destructive/40 text-destructive-text hover:bg-destructive/10` (or solid `bg-destructive text-white` for the final action)
-- Semantic green solid only for un-dangerous state restore (Unfreeze).
+- `outline` (secondary): `border border-border-strong text-foreground hover:border-accent hover:text-accent-text`
+- `danger`: outline in the destructive tone, `border-destructive/40
+  text-destructive-text hover:bg-destructive/10` — an irreversible or negative
+  action (Freeze, Reject, Remove, Abandon).
+- `destructive`: solid `bg-destructive text-white`, only for the final action
+  of a confirmation.
+- `ghost`, `link`: quiet actions inside a row or a sentence.
+- No other variant: there is no green button.
 - Forbidden: blue buttons, gray buttons, gradients, raw `text-white`/hex on
   accent instead of the `text-on-accent` token.
+- A button label is the action, short: "Sign and <verb>" for a button that
+  opens the owner's wallet ("Sign and store", "Sign and freeze"), a plain verb
+  otherwise ("Prepare"). What the action acts on, the deposit and any side
+  effect (lifting a freeze) go in a line above the button, never into the
+  label. While the wallet is open the label is "Waiting for your wallet…". The
+  wallet opens only from that click — never from an effect, a promise chain,
+  a redirect or a timer.
+- Where a store needs work before the wallet (encrypting, the enclave's
+  signature, the deposit), it is two steps: "Prepare", which opens no wallet
+  (its line: what the enclave encrypts and signs, "Nothing opens your wallet
+  yet"), then "Sign and store". A refused wallet returns to the second step
+  with what was prepared.
 - Cursor: globals.css gives every enabled button/`[role=button]`/select/summary
   `cursor: pointer` — never sprinkle `cursor-pointer` per element, and disabled
   controls keep the arrow.
@@ -117,19 +145,56 @@ rows `border-b border-border` + `hover:bg-card-muted/60`, numeric cells
 **Forms**: label `block text-sm font-medium mb-1`; field
 `max-w-xl rounded-md border border-border-strong px-3 py-2 text-sm outline-none
 focus:border-accent focus:ring-1 focus:ring-accent` (background comes from the
-global CSS — never set `bg-card`/white on fields); helper text
-`mt-1 text-xs text-faint-foreground`.
+global CSS — never set `bg-card`/white on fields; `FIELD` in
+`OwnerPageParts.tsx` is this class); helper text
+`mt-1 text-xs text-faint-foreground`. Inside a policy form the label is
+`text-xs font-medium text-muted-foreground`: there the values outrank the
+labels (`POLICY_DESIGN.md` §3).
+
+**Checkboxes**: box and label on one line; under the label one `text-xs
+text-muted-foreground` line. Off, it says what off means ("Off: money leaves
+only to accounts on NEAR."); on, it states the consequence instead.
 
 **Empty states**: `<EmptyState title description action />` — left-aligned,
 dashed border. Never a bespoke centered div.
 
-**Feedback banners** (below header, above content):
-- error: `rounded-md border border-destructive/30 bg-destructive/10 p-3` + `text-sm text-destructive-text`
-- success: same with `success`
-- info prompt: same with `info`
+**Feedback banners**: `<Banner tone>` from `components/wallet/OwnerPageParts.tsx`,
+`max-w-3xl`, `rounded-md border p-3 text-sm`. Four tones:
+- `error`: `border-destructive/30 bg-destructive/10 text-destructive-text`
+- `success`: the same with `success` / `success-text`
+- `info`: `border-info/30 bg-info/10`, text `text-foreground` (the tint marks
+  the banner; the text stays readable)
+- `warning`: `border-warning/30 bg-warning/10 text-foreground`, always with
+  `<WarningSign>` beside the text
 
-**Loading**: `animate-spin rounded-full h-8 w-8 border-b-2 border-accent` +
-muted caption. Skeletons preferred for tables (future).
+A banner about the page (a failed read, a link's request) sits below the
+header, above the content. The result of an action sits beside the button
+that ran it (`Outcome`), not under the header: the owner reads it where they
+clicked.
+
+**Loading**: `<Working>` from `OwnerPageParts.tsx` — an inline `h-5 w-5
+animate-spin rounded-full border-b-2 border-accent` spinner followed by what is
+being done ("Reading the agent's policies…"), `text-sm text-muted-foreground`,
+left-aligned. Nothing is centred; no spinner stands without its text.
+
+**Section** (`OwnerPageParts.tsx`): a step of a flow is a `max-w-3xl` card
+(`rounded-lg border border-border bg-card p-4 sm:p-5`), its title an `h2`
+`text-sm font-semibold`, one `text-sm text-muted-foreground` line about it,
+then its content. A step of several carries the overline "Step N of M" above
+the title.
+
+**Steps**: the overline is the step indicator. A strip of three cards naming
+the steps is drawn only where the path continues outside the page (the owner
+finishes here and the agent goes on by itself).
+
+**Fold**: what a reader may open — `<details>` with a `text-accent-text`
+summary (`Fold` in `OwnerPageParts.tsx`). Nothing the owner must read before
+acting goes in a fold.
+
+**What this transaction does**: under every button that opens the wallet,
+`<TransactionFold>` (`components/wallet/PolicyPageParts.tsx`), summary "What
+this transaction does", one item each for: what is stored, under whose
+account, who can read it, how to undo it.
 
 **Badges** (`components/ui/badge.tsx`): status uses semantic variants;
 categories use `outline`; the attestation chip is ALWAYS `<AttestationBadge>`.
@@ -145,24 +210,39 @@ behind it.
 ## Shell footer
 
 Left-aligned, never centered: `© 2026 OutLayer · tagline` on the left, a
-link row (Docs, Workers, GitHub, X) on the right, all `text-xs
+link row (Docs, Workers, Privacy, Terms, GitHub, X) on the right, all `text-xs
 text-muted-foreground hover:text-foreground`. Pages never render their own
 footers.
 
 ## Typography
 
 - Page h1: `text-xl font-bold tracking-tight`
-- Card/section title: `text-sm font-semibold` (CardTitle)
+- A block that holds numbered sections (one policy's form on a two-policy
+  page): `text-base font-semibold`. Nothing else is `text-base`.
+- Card/section title: `text-sm font-semibold` (CardTitle, `Section`)
 - Body: `text-sm`; secondary: `text-sm text-muted-foreground`
-- Micro/labels: `text-xs`; overlines: `text-[11px] font-semibold uppercase tracking-wider text-faint-foreground`
+- Micro/labels: `text-xs`; overlines ("Step 1 of 2", "From the wallet
+  contract"): `text-[11px] font-semibold uppercase tracking-wider text-faint-foreground`
 - Numbers that align: `tabular-nums`. Mono only for ids/code (`font-mono`).
+
+## Copy
+
+- Sentence case everywhere: titles, buttons, badges ("Owner exit", not
+  "Owner Exit").
+- An ellipsis is "…", never "...".
+- A button says what it does; a wallet button names the transaction (see
+  Buttons).
 
 ## Page PR checklist
 
-- [ ] Skeleton matches this file; h1 equals sidebar label
-- [ ] No in-page duplicates of sidebar navigation
-- [ ] Widths per table above (fields `max-w-xl`, plates/lists `max-w-3xl`)
-- [ ] Only sanctioned buttons/badges/banners/empty states
+- [ ] Skeleton matches this file; h1 equals the sidebar label, or names the
+      task of a page outside the sidebar
+- [ ] No navigation rows; a sidebar page is linked only from a sentence
+- [ ] Widths per table above (fields `max-w-xl`, plates/lists/banners/sections `max-w-3xl`)
+- [ ] Only sanctioned buttons/badges/banners/empty states; every button is
+      `<Button>` or `buttonVariants()`
+- [ ] The wallet opens only from a click on a "Sign and …" button, with
+      "What this transaction does" under it
 - [ ] No raw hexes, no `gray-*`/palette-family classes, no emoji
 - [ ] Checked in BOTH themes and at 390px width
 - [ ] `npm run build` exit code checked (not masked by a pipe)

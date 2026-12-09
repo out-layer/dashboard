@@ -88,7 +88,7 @@ test('the summary says what runs without asking and that a new address asks', ()
   const auto = { window: 'daily', amounts: { native: '5000000000000000000000000', [USDC]: '50000000' } };
   const tokenLabel = (key) => (key === USDC ? { symbol: 'USDC', decimals: 6 } : null);
   const on = summarizePolicy(form, { approval: true, tokenLabel, auto });
-  assert.ok(on.can.some((line) => line.includes('5 NEAR, 50 USDC a day')), on.can.join('\n'));
+  assert.ok(on.can.some((line) => line.includes('5 NEAR, 50 (50000000 minimal units) USDC a day')), on.can.join('\n'));
   assert.ok(on.can.some((line) => line.includes('not on the list')));
   assert.ok(on.cannot.some((line) => line.includes('refused, not asked')));
   assert.ok(on.cautions.some((line) => line.includes('new address')));

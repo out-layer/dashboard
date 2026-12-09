@@ -63,6 +63,22 @@ export default function AgentCustodyPage() {
             fully determines which master is used.
           </p>
         </div>
+ <div className="bg-card-muted border-l-4 border-border p-4 mb-6">
+ <p className="text-sm text-foreground">
+ <strong>Optional: on-chain custody.</strong> An owner can also give the agent a wallet contract on NEAR for its
+            main balance. The contract executes a request only under two signatures, the agent&rsquo;s own key and a key in
+            the enclave, so the chain itself holds that rule; each move is a NEAR transaction, and the wallet described on
+            this page stays the agent&rsquo;s working account. The wallet contract then has a policy of its own beside the working
+            account&rsquo;s: it judges what leaves the contract, and the working account&rsquo;s judges the working account. Each
+            has its own freeze and lock, and freezing one leaves the other running; the freeze on Wallets freezes both. You
+            store both together when the agent gets money; until then the built-in default judges the wallet contract, which allows
+            every operation but a call to the intents contract. See{' '}
+            <Link href="/docs/on-chain-custody" className="text-accent-text hover:underline">
+              On-chain Custody
+            </Link>
+            .
+          </p>
+        </div>
       </section>
 
       {/* How It Works */}
@@ -439,13 +455,18 @@ export default function AgentCustodyPage() {
  <td className="px-4 py-2 font-mono text-xs">bob.near, dex.near</td>
               </tr>
  <tr className="border-b">
+ <td className="px-4 py-2 font-semibold">Exempt addresses</td>
+ <td className="px-4 py-2"><code className="bg-card-muted px-1 rounded">rules.recipients</code>: a payment on NEAR (a transfer, a withdrawal to that account, a transfer inside NEAR Intents) to a listed address is outside the limits, the hourly count and the approvals. The kinds, tokens, address list, hours, capabilities and freeze still apply; a withdrawal to another chain and a contract call to it (a token sent from the wallet&apos;s NEAR account included) are counted. The address must also pass the address list</td>
+ <td className="px-4 py-2 font-mono text-xs">the agent&apos;s wallet contract</td>
+              </tr>
+ <tr className="border-b">
  <td className="px-4 py-2 font-semibold">Address blacklist</td>
  <td className="px-4 py-2">Block transfers to specific addresses</td>
  <td className="px-4 py-2 font-mono text-xs">scammer.near</td>
               </tr>
  <tr className="border-b">
  <td className="px-4 py-2 font-semibold">Time restrictions</td>
- <td className="px-4 py-2">Allow operations only during business hours</td>
+ <td className="px-4 py-2">Allow operations only during business hours. <code className="bg-card-muted px-1 rounded">allowed_hours</code> is <code className="bg-card-muted px-1 rounded">[start, end]</code> in UTC, each an hour from 0 to 23, the end not included; a window may run over midnight (<code className="bg-card-muted px-1 rounded">[22, 6]</code>). For the whole day omit it: <code className="bg-card-muted px-1 rounded">[0, 24]</code> is not a window the wallet can read and <code className="bg-card-muted px-1 rounded">[2, 2]</code> holds no hour, and under either nothing is signed. <code className="bg-card-muted px-1 rounded">allowed_days</code> are 1 (Monday) to 7 (Sunday)</td>
  <td className="px-4 py-2 font-mono text-xs">Mon-Fri 9:00-17:00 UTC</td>
               </tr>
  <tr className="border-b">
@@ -480,18 +501,54 @@ export default function AgentCustodyPage() {
  <p className="text-foreground mb-4">
  Policies are stored <strong>encrypted on-chain</strong> (on the NEAR blockchain). Only the controller can change them, and the
           TEE evaluates them before every signature, so the API gateway operator cannot tamper with the rules. The gateway keeps a
-          readable copy to show the policy to the owner and the agent.
+          readable copy to show the policy to the owner and the agent. The keystore signs, with its key in the OutLayer keystore
+          DAO, a statement that a ciphertext encrypts exactly a policy text for the wallet: the dashboard stores a policy only once
+          that statement verifies and the text is the policy it built, and shows a stored policy only from the ciphertext it read on
+          chain itself.
         </p>
 
- <p className="text-foreground mb-4">
+ <p className="text-foreground mb-2">
  <strong>A locked policy.</strong> With <code className="bg-card-muted px-1 rounded">approval.locked</code> set, the policy is
-          changed only with its approvers&apos; quorum: every later write &mdash; including the one that clears the lock &mdash; and every
-          delete waits for the votes of the approvers the policy names, counted against its threshold, inside the TEE. The
-          controller alone can set the lock (a tightening) and cannot lift it; freezing stays the controller&apos;s. Signing a
-          policy for a locked wallet answers <code className="bg-card-muted px-1 rounded">pending_approval</code>; once the
-          threshold is met the signature appears on the request and the controller sends it to the contract. Every policy
-          write also carries a <code className="bg-card-muted px-1 rounded">version</code>, so a signature is good for one write.
+          changed only with its approvers&apos; quorum, counted inside the TEE.
         </p>
+        <ul className="list-disc list-inside text-foreground space-y-2 mb-4">
+          <li>
+            <strong>What waits for the quorum.</strong> Every later write, including the one that clears the lock, every delete,
+            and lifting the contract&apos;s freeze. The controller alone can set the lock (a tightening) and cannot lift it.
+          </li>
+          <li>
+            <strong>The approvers.</strong> The controller is not one of them: a lock that names the controller&apos;s account
+            among its approvers is refused when it is stored. Only that exact account is refused: an approver account that
+            holds the controller&apos;s key votes with it, so name approvers whose keys the controller&apos;s key does not reach.
+            A lock already on chain keeps its approvers until its next write.
+          </li>
+          <li>
+            <strong>Two freezes.</strong> The contract&apos;s freeze is the controller&apos;s instant brake. Under a lock the
+            controller cannot lift it alone: a policy change the quorum approves lifts it, and the lock stays. A controller
+            whose key is stolen freezes first; the thief can freeze again, which leaves the funds safe but stuck until the
+            key is replaced. The policy&apos;s own <code className="bg-card-muted px-1 rounded">frozen</code> freezes the wallet too,
+            and under a lock setting it and lifting it both wait for the quorum. With a wallet contract the agent has two
+            policies, each with its own freeze: <code className="bg-card-muted px-1 rounded">freeze_wallet</code> freezes the
+            entry it names, and freezing one leaves the other running. The freeze on Wallets freezes both in one transaction;
+            from anywhere else, send one <code className="bg-card-muted px-1 rounded">freeze_wallet</code> action per key in one
+            transaction.
+          </li>
+          <li>
+            <strong>Filing an approved change.</strong> Signing a policy for a locked wallet answers 
+            <code className="bg-card-muted px-1 rounded">pending_approval</code>; once the threshold is met the signature appears on
+            the request and the controller sends it to the contract. File it within a day of the approval&apos;s end: the
+            signature carries <code className="bg-card-muted px-1 rounded">valid_until</code>, and the contract refuses it after. Every
+            policy write carries a <code className="bg-card-muted px-1 rounded">version</code>, so a signature is good for one write,
+            and a freeze or a write in between voids it.
+          </li>
+          <li>
+            <strong>The approver&apos;s page.</strong> It shows the new policy&apos;s text only when the keystore&apos;s statement
+            ties it to the hash the vote signs, and offers Approve only when that text and the policy in force check out
+            against the chain and the change is for the policy&apos;s next version; otherwise it says why, and a reject is still
+            possible. It says when a change unlocks the policy or lifts the controller&apos;s freeze. Votes are bound to the
+            state of the policy they were cast over: a write or a freeze after them leaves them counting for nothing.
+          </li>
+        </ul>
 
  <p className="text-foreground mb-4">
  <strong>Sponsored storage.</strong> Storing a policy takes a NEAR storage deposit, attached to{' '}
@@ -499,7 +556,7 @@ export default function AgentCustodyPage() {
           pays it for the owner &mdash; a relayer, or an app that funds the owner&apos;s account &mdash; the owner names that
           payer in <code className="bg-card-muted px-1 rounded">storage_refund_to</code> when the policy is created. Every
           refund of the deposit then goes to the payer: the excess at creation, the difference when the policy shrinks, and
-          the whole deposit when it is deleted. The owner still updates, freezes and deletes the policy as before, but
+          the deposit held when it is deleted (the version record charged with the first policy is not refunded). The owner still updates, freezes and deletes the policy as its controller, but
           cannot change where the deposit goes; only the payer can, with{' '}
  <code className="bg-card-muted px-1 rounded">set_storage_refund_to</code>, for example to hand it to the owner. A payer
           can only be named when the policy is created.{' '}
@@ -772,7 +829,7 @@ Approver 2: Signs approval via NEAR wallet (dashboard)
             <tbody>
  <tr className="border-b">
  <td className="px-4 py-2 font-semibold">The owner <span className="font-normal text-muted-foreground">(the NEAR account that stored the policy)</span></td>
- <td className="px-4 py-2 text-foreground">only if also an approver</td>
+ <td className="px-4 py-2 text-foreground">only if also an approver, and never under a lock</td>
  <td className="px-4 py-2 text-foreground">&#10003; (a locked policy: only with the approvers&apos; quorum)</td>
  <td className="px-4 py-2 text-foreground">&#10003;</td>
               </tr>
@@ -803,10 +860,15 @@ Approver 2: Signs approval via NEAR wallet (dashboard)
         </p>
  <ol className="list-decimal list-inside space-y-2 text-foreground mb-4">
           <li><strong>Your signature is bound to the operation itself.</strong> A vote signs{' '}
-            <code className="bg-card-muted px-1 rounded">approve:{'}}approval_id{{'}:{'}}wallet_pubkey{{'}:{'}}request_hash{{'}</code>, where{' '}
+            <code className="bg-card-muted px-1 rounded">{'approve:{approval_id}:{wallet_pubkey}:{request_hash}:{valid_until}'}</code>, where{' '}
             <code className="bg-card-muted px-1 rounded">request_hash</code> is the SHA-256 of the operation in canonical form (recipient, token,
-            amount, and for an order its output terms and recipient type). It cannot be replayed for another
-            wallet or stretched to another operation.</li>
+            amount, and for an order its output terms and recipient type) and{' '}
+            <code className="bg-card-muted px-1 rounded">valid_until</code> is the end of the approval, 24 hours after it was opened. It cannot be
+            replayed for another wallet or under the wallet&apos;s other policy (<code className="bg-card-muted px-1 rounded">wallet_pubkey</code> is
+            the key of the policy the approval is about), stretched to another operation, or used after its approval has ended (by the keystore&apos;s
+            clock, which its host supplies). Until then it
+            counts: within that day a compromised API could present the same votes again and have the same operation signed
+            more than once, each time within the per-transaction limit. A wallet contract&apos;s operation is signed once.</li>
           <li><strong>Your browser checks that before you can sign.</strong> The approvals page hashes the
             canonical operation itself and compares it with the hash you are about to sign. What is on screen is
             the parse of that exact string. If they differ &mdash; or the operation is missing &mdash; Approve is
@@ -1227,7 +1289,7 @@ curl -s -X POST -H "Content-Type: application/json" \\
  <td className="px-4 py-2 font-mono text-xs">/wallet/v1/tokens</td>
               </tr>
  <tr className="border-b">
- <td className="px-4 py-2">View policy</td>
+ <td className="px-4 py-2">View policy (with a wallet contract, <code className="bg-card-muted px-1 rounded">?of=wallet_contract</code> reads the wallet contract&apos;s own; <code className="bg-card-muted px-1 rounded">400</code> without one)</td>
  <td className="px-4 py-2 font-mono">GET</td>
  <td className="px-4 py-2 font-mono text-xs">/wallet/v1/policy</td>
               </tr>
@@ -1827,7 +1889,7 @@ curl -H "Authorization: Bearer wk_derived_key_here" \\
  <h3 className="font-semibold text-foreground">Agent compromise recovery</h3>
  <p className="text-sm text-foreground">
               If the agent&apos;s API key is compromised: (1) freeze the wallet from the dashboard (instant), (2) revoke the API key,
-              (3) create a new API key, (4) transfer funds to a new wallet if needed. The private key itself is never exposed &mdash; there is nothing to rotate.
+              (3) create a new API key, (4) transfer funds to a new wallet if needed. Under a locked policy the owner cannot lift that freeze alone: the approvers&apos; quorum lifts it with a policy change, and the funds move after that. The private key itself is never exposed &mdash; there is nothing to rotate.
             </p>
           </div>
         </div>

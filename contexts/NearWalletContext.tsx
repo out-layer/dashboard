@@ -2,7 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, ReactNode } from 'react';
 import { NearConnector } from '@hot-labs/near-connect';
-import { extractTxHashFromError, waitForTransactionOutcome } from '@/lib/near-rpc';
+import { extractTxHashFromError, viewQueryValue, waitForTransactionOutcome } from '@/lib/near-rpc';
 
 export type NetworkType = 'testnet' | 'mainnet';
 
@@ -62,8 +62,8 @@ const getNetworkConfig = (network: NetworkType) => ({
     ? process.env.NEXT_PUBLIC_TESTNET_CONTRACT_ID || 'outlayer.testnet'
     : process.env.NEXT_PUBLIC_MAINNET_CONTRACT_ID || 'outlayer.near',
   rpcUrl: network === 'testnet'
-    ? process.env.NEXT_PUBLIC_TESTNET_RPC_URL || 'https://rpc.testnet.near.org'
-    : process.env.NEXT_PUBLIC_MAINNET_RPC_URL || 'https://rpc.mainnet.near.org',
+    ? process.env.NEXT_PUBLIC_TESTNET_RPC_URL || 'https://rpc.testnet.fastnear.com'
+    : process.env.NEXT_PUBLIC_MAINNET_RPC_URL || 'https://rpc.mainnet.fastnear.com',
   stablecoin: {
     contract: network === 'testnet'
       ? process.env.NEXT_PUBLIC_TESTNET_STABLECOIN_CONTRACT || 'usdc.fakes.testnet'
@@ -451,19 +451,7 @@ export function NearWalletProvider({ children }: { children: ReactNode }) {
       }),
     });
 
-    const data = await response.json();
-
-    if (data.error) {
-      throw new Error(data.error.message || 'View method call failed');
-    }
-
-    const resultBytes = data.result?.result;
-    if (!resultBytes || resultBytes.length === 0) {
-      return null;
-    }
-
-    const resultStr = new TextDecoder().decode(new Uint8Array(resultBytes));
-    return JSON.parse(resultStr);
+    return viewQueryValue(await response.json(), params.method);
   }, [config.rpcUrl]);
 
   return (

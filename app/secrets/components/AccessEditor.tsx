@@ -225,7 +225,7 @@ export function AccessEditor({ secret, accountId, wallets = [], onSave, onCancel
         Who may read {getAccessorLabel(secret.accessor)} / {secret.profile}
       </h3>
       {keptTree !== null && (
- <p className="mt-2 text-xs text-warning-text">
+ <p className="mt-2 text-xs text-warning">
           The stored condition has a shape this page cannot display, so it is kept exactly as it is. Grants added or revoked below still apply
           to it.
         </p>
@@ -255,13 +255,13 @@ export function AccessEditor({ secret, accountId, wallets = [], onSave, onCancel
           />
         </h4>
         {callers?.custom && (
- <p className="mt-1 text-xs text-warning-text">
+ <p className="mt-1 text-xs text-warning">
             This row carries a calling-account rule this view cannot extend to a grantee: a grant added here is admitted from anywhere. Edit the
             full condition to put it under that rule.
           </p>
         )}
         {isAllowAll ? (
- <p className="mt-1 text-xs text-warning-text">
+ <p className="mt-1 text-xs text-warning">
             Everyone: anyone who names this secret can run the project with it. Adding a grant narrows it to you and the accounts you name.
           </p>
         ) : grants.length === 0 ? (

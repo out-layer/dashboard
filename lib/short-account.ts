@@ -8,8 +8,11 @@ export function isImplicitAccount(account: string): boolean {
   return /^[0-9a-f]{64}$/.test(account);
 }
 
+/** A deterministic `0s` account (NEP-616: `0s` and 40 hex) or an EVM-style `0x` one. */
+const HEX_ACCOUNT = /^0s[0-9a-f]{40}$|^0x[0-9a-fA-F]{40}$/;
+
 export function shortAccount(account: string): string {
-  return isImplicitAccount(account) ? `${account.slice(0, 7)}…${account.slice(-7)}` : account;
+  return isImplicitAccount(account) || HEX_ACCOUNT.test(account) ? `${account.slice(0, 7)}…${account.slice(-7)}` : account;
 }
 
 const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';

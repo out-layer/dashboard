@@ -195,7 +195,8 @@ curl -X POST https://api.outlayer.ai/call/alice.near/my-assistant \\
     "account_id": "alice.near"
   },
   "async": false,               // Optional - sync (default) or async mode
-  "version_key": "user/repo@a1b2c3" // Optional - pin to specific version
+  "version_key": "user/repo@a1b2c3", // Optional - pin to specific version
+  "response_format": "Json"     // Optional - Json (default), Text or Bytes
 }`}
         </SyntaxHighlighter>
 
@@ -271,6 +272,17 @@ curl -X POST https://api.outlayer.ai/call/alice.near/my-assistant \\
  <td className="px-4 py-3 text-sm text-muted-foreground">
  Pin to a specific project version. Format: the version&apos;s WASM hash.
                   If omitted, uses the project&apos;s active version.
+                </td>
+              </tr>
+              <tr>
+ <td className="px-4 py-3 text-sm font-mono">response_format</td>
+ <td className="px-4 py-3 text-sm">string</td>
+ <td className="px-4 py-3 text-sm text-muted-foreground">No</td>
+ <td className="px-4 py-3 text-sm text-muted-foreground">
+                  How the program&apos;s stdout comes back in <code>output</code>: <code>Json</code> (default) parses it, and a
+                  program that prints anything else ends <code>failed</code> with <code>Failed to parse output as JSON</code>;{' '}
+                  <code>Text</code> returns it as a string; <code>Bytes</code> returns it base64-encoded. The same formats as{' '}
+                  <code>request_execution</code> on chain.
                 </td>
               </tr>
             </tbody>

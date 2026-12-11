@@ -872,9 +872,10 @@ near view worker.outlayer.near is_measurements_approved '{
         </ul>
 
  <p className="text-foreground mb-6">
-          A daily heartbeat from each node confirms the watch itself is running, so silence is
-          noticed too. The serial number of every memory module is on record: a swapped module shows
-          up as a changed serial.
+          A node powered off cannot report itself, so our external health checks watch every node
+          from outside: a node going down raises an alert at once. A daily heartbeat from each node
+          confirms the watch itself is running, so silence is noticed too. The serial number of
+          every memory module is on record: a swapped module shows up as a changed serial.
         </p>
       </section>
 

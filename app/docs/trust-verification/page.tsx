@@ -804,8 +804,10 @@ near view worker.outlayer.near is_measurements_approved '{
           Intel TDX protects a worker from the host&apos;s software: the operating system, the
           hypervisor, an administrator with root. It does not protect against someone with hands on
           the hardware — attacks that put a device on the memory bus (TEE.fail, 2025) are outside its
-          threat model. On our self-hosted nodes that side is covered by the data centre and by our
-          own monitoring.
+          threat model. Such a device, an interposer, is fitted between a memory module and its slot,
+          so fitting one needs the case opened and the server powered off. On our self-hosted nodes
+          both leave a record and reach us at once: the data centre limits who can get to the
+          hardware, and the nodes watch themselves.
         </p>
 
  <AnchorHeading id="physical-locations" level={3}>Where the servers are</AnchorHeading>
@@ -841,16 +843,17 @@ near view worker.outlayer.near is_measurements_approved '{
  <ul className="list-disc list-inside space-y-2 text-foreground mb-6 ml-2">
           <li>
             The servers stand in locked cages. Only the provider&apos;s on-site engineers and the
-            facility operator&apos;s staff can enter them, and the facility is under video
-            surveillance around the clock.
+            facility operator&apos;s staff can enter them, and the facility is watched by video
+            around the clock.
           </li>
           <li>
-            No physical work is done on our servers — a part replaced, memory or a disk changed —
-            without our written approval in a support ticket. Planned maintenance is announced to us
-            before it starts and confirmed after it ends.
+            No physical work is done on our servers unless we request it in a support ticket: no part
+            is replaced, moved or added otherwise. Planned maintenance is announced to us before it
+            starts and confirmed after it ends.
           </li>
           <li>
-            No part of a server is replaced, moved or added unless we asked for it.
+            Opening a server&apos;s case is recorded by its management controller with the time,
+            which can be matched against the facility&apos;s video.
           </li>
         </ul>
 

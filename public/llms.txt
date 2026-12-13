@@ -21,7 +21,7 @@ Full text of every document below is available in one fetch at https://app.outla
 
 - [NEAR Contract Integration](https://app.outlayer.ai/docs/near-integration): Calling `request_execution` from a NEAR contract: arguments, callback shape, gas and payment, FastFS workflow, attestation of the returned result
 - [Web2 Integration](https://app.outlayer.ai/docs/web2-integration): Using OutLayer from an ordinary backend over HTTPS: quick start, monetization, environment variables, attestation, project capabilities
-- [WASI Guide](https://app.outlayer.ai/docs/wasi): Writing the agent itself: WASI Preview 1 vs. Preview 2, supported languages, host functions, resource limits, local testing, common pitfalls
+- [WASI Guide](https://app.outlayer.ai/docs/wasi): Writing the agent itself: WASI Preview 2 components, supported languages, host functions, resource limits, local testing, common pitfalls
 - [Developer Guide](https://app.outlayer.ai/docs/dev-guide): End-to-end path: write WASI code, build and publish the wasm, test on testnet, integrate from a contract
 
 ## Features

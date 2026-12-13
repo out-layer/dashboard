@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
   title: "Building OutLayer App",
-  description: "Writing the agent itself: WASI Preview 1 vs. Preview 2, supported languages, host functions, resource limits, local testing, common pitfalls",
+  description: "Writing the agent itself: WASI Preview 2 components, supported languages, host functions, resource limits, local testing, common pitfalls",
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {

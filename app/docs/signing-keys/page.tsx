@@ -346,14 +346,6 @@ export default function SigningKeysDocsPage() {
               it to the worker for that one run. It lives in that run&apos;s memory only — never in the
               environment, stdin or a log — and is dropped with it. The master never leaves the keystore.
             </li>
-            <li>
-              Only a <C>wasm32-wasip2</C> component can use it: a WASI P1 module that declares keys is
-              refused. See{' '}
-              <Link href="/docs/wasi#wasi-preview" className="text-accent-text underline">
-                WASI Preview 1 vs Preview 2
-              </Link>
-              .
-            </li>
           </ul>
           <h3 className="text-lg font-semibold mt-4 mb-2">What it is for</h3>
           <ul className="list-disc list-inside space-y-2 text-foreground">
@@ -879,10 +871,6 @@ export default function SigningKeysDocsPage() {
           <Table
             head={['Cause', 'What clears it']}
             rows={[
-              [
-                <span key="c">a <C>wasm32-wasip1</C> build declares keys</span>,
-                <span key="f">build for <C>wasm32-wasip2</C></span>,
-              ],
               [
                 <span key="c">
                   more than 3 keys, a bad <C>path</C> or one declared twice (under any type), an unknown

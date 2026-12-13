@@ -67,9 +67,9 @@ const DIRECT_PRESETS: DirectPreset[] = [
     name: 'Random Number Generator',
     description: ' Generate truly random numbers on-chain. Great for games, lotteries, and any application needing unpredictable randomness.',
     codeSourceType: 'wasmurl',
-    wasmUrl: 'https://wasmhub.testnet.fastfs.io/fastfs.testnet/0bb0668611f0fa9abeabbfaabf48436a46c94aa65ae1a0d106db7212f2d5f88a.wasm',
-    wasmHash: '0bb0668611f0fa9abeabbfaabf48436a46c94aa65ae1a0d106db7212f2d5f88a',
-    buildTarget: 'wasm32-wasip1',
+    wasmUrl: 'https://wasmhub.testnet.fastfs.io/fastfs.testnet/1bd58d7c51a446d8c413f69e0cff7e7f2dbac14075fe33e66e6ac890b396a9ab.wasm',
+    wasmHash: '1bd58d7c51a446d8c413f69e0cff7e7f2dbac14075fe33e66e6ac890b396a9ab',
+    buildTarget: 'wasm32-wasip2',
     args: '{"min":1,"max":100}',
     responseFormat: 'Json',
     networks: ['testnet', 'mainnet'],
@@ -96,9 +96,9 @@ const DIRECT_PRESETS: DirectPreset[] = [
     name: 'Echo Generator',
     description: ' Simple echo with blockchain context (sender, block height, timestamp). Perfect starter to understand how contracts interact with OutLayer.',
     codeSourceType: 'wasmurl',
-    wasmUrl: 'https://wasmhub.testnet.fastfs.io/fastfs.testnet/a42ad9cac53669204ab431a52ba1d7314ca8909301106f7cbe64f91e4bf8da1e.wasm',
-    wasmHash: 'a42ad9cac53669204ab431a52ba1d7314ca8909301106f7cbe64f91e4bf8da1e',
-    buildTarget: 'wasm32-wasip1',
+    wasmUrl: 'https://wasmhub.testnet.fastfs.io/fastfs.testnet/8477a97944ef3c8d97513584761baadf2e436190e762edbf0c3ce4c288a22fdb.wasm',
+    wasmHash: '8477a97944ef3c8d97513584761baadf2e436190e762edbf0c3ce4c288a22fdb',
+    buildTarget: 'wasm32-wasip2',
     args: 'Hello, NEARverse!',
     responseFormat: 'Text',
     networks: ['testnet', 'mainnet'],
@@ -247,7 +247,7 @@ function PlaygroundContent() {
   const [wasmHash, setWasmHash] = useState('');
   const [hashLoading, setHashLoading] = useState(false);
   const [hashError, setHashError] = useState<string | null>(null);
-  const [buildTarget, setBuildTarget] = useState(initialPreset?.type === 'direct' ? initialPreset.buildTarget : 'wasm32-wasip1');
+  const [buildTarget, setBuildTarget] = useState(initialPreset?.type === 'direct' ? initialPreset.buildTarget : 'wasm32-wasip2');
   const [args, setArgs] = useState(initialPreset?.args || '');
   const [responseFormat, setResponseFormat] = useState(initialPreset?.type === 'direct' ? initialPreset.responseFormat : 'Json');
   const [secretsProfile, setSecretsProfile] = useState(initialPreset?.type === 'direct' ? initialPreset.secretsProfile || '' : '');
@@ -361,7 +361,7 @@ function PlaygroundContent() {
         setSecretsOwner(owner);
       } else {
         // Proxy preset - clear direct-only fields
-        setBuildTarget('wasm32-wasip1');
+        setBuildTarget('wasm32-wasip2');
         setResponseFormat('Json');
         setSecretsProfile('');
         setSecretsOwner('');
@@ -394,7 +394,7 @@ function PlaygroundContent() {
       setWasmHash('');
       setProjectId('');
       setVersionKey('');
-      setBuildTarget('wasm32-wasip1');
+      setBuildTarget('wasm32-wasip2');
       setResponseFormat('Json');
       setSecretsProfile('');
       setSecretsOwner('');
@@ -429,7 +429,7 @@ function PlaygroundContent() {
         setWasmUrl('');
         setProjectId('');
         setVersionKey('');
-        setBuildTarget('wasm32-wasip1');
+        setBuildTarget('wasm32-wasip2');
         setResponseFormat('Json');
         setSecretsProfile('');
         setSecretsOwner('');
@@ -1045,7 +1045,6 @@ function PlaygroundContent() {
                         onChange={(e) => setBuildTarget(e.target.value)}
  className="mt-1 block w-full max-w-xl rounded-md border border-border-strong px-3 py-2 text-sm outline-none focus:border-accent focus:ring-1 focus:ring-accent px-3 py-2"
                       >
- <option value="wasm32-wasip1">wasm32-wasip1</option>
  <option value="wasm32-wasip2">wasm32-wasip2</option>
                       </select>
                     </div>

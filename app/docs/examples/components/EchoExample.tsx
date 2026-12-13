@@ -4,7 +4,7 @@ import { ExampleCard, UseCasesSection, KeyFeaturesSection, TechnicalDetailsSecti
 export function EchoExample() {
   const badges = (
     <>
- <span className="ml-3 text-sm bg-card-muted text-foreground px-3 py-1 rounded">WASI P1</span>
+ <span className="ml-3 text-sm bg-card-muted text-foreground px-3 py-1 rounded">WASI P2</span>
  <span className="ml-2 text-sm bg-card-muted text-foreground px-3 py-1 rounded">Beginner</span>
     </>
   );
@@ -62,25 +62,24 @@ export function EchoExample() {
       <HowItWorksSection items={[
         'WASM reads JSON from stdin',
         'Deserializes input using serde_json',
-        'Generates timestamp using WASI clock_time_get',
+        'Generates timestamp from the WASI wall clock',
         'Constructs response object with original data + metadata',
         'Serializes and writes to stdout'
       ]} />
 
       <TechnicalDetailsSection items={[
- <><strong>WASI Version:</strong> Preview 1 (<code>wasm32-wasip1</code>)</>,
+ <><strong>WASI Version:</strong> Preview 2 (<code>wasm32-wasip2</code>)</>,
  <><strong>Language:</strong> Rust</>,
  <><strong>Entry Point:</strong> <code>main()</code></>,
  <><strong>Dependencies:</strong> <code>serde</code>, <code>serde_json</code>, <code>chrono</code></>,
- <><strong>Build:</strong> <code>cargo build --target wasm32-wasip1 --release</code></>,
- <><strong>Size:</strong> ~180KB compiled WASM</>
+ <><strong>Build:</strong> <code>cargo build --release --target wasm32-wasip2</code></>
       ]} />
 
       <LearnMoreSection>
  <ul className="text-sm text-foreground space-y-1">
           <li>
- <Link href="/docs/wasi#wasi-preview-1" className="text-accent-text hover:underline">
-              WASI Preview 1 Documentation
+ <Link href="/docs/wasi#wasi-preview" className="text-accent-text hover:underline">
+              WASI Preview 2 Documentation
             </Link>
           </li>
           <li>

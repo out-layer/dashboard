@@ -84,7 +84,7 @@ export default function DeveloperGuideSection() {
         <section id="step-1">
  <AnchorHeading id="step-1"> Step 1: Write WASI Code</AnchorHeading>
  <p className="text-foreground mb-3">
- You need a project that compiles to WebAssembly. OutLayer currently supports <strong>wasm32-wasip1</strong> and <strong>wasm32-wasip2</strong> targets.
+ You need a project that compiles to WebAssembly. OutLayer runs WASI Preview 2 components: target <strong>wasm32-wasip2</strong>.
           </p>
  <p className="text-foreground mb-3">
  Write code that accepts parameters from <code className="bg-card-muted px-2 py-1 rounded">stdin</code> and
@@ -154,8 +154,9 @@ path = "src/main.rs"`}
  OutLayer runs a published <code className="bg-card-muted px-2 py-1 rounded">.wasm</code> named by its sha256. Build it, upload it, and deploy it as a project version:
           </p>
           <SyntaxHighlighter language="bash" style={vscDarkPlus} customStyle={{ borderRadius: '0.5rem', fontSize: '0.875rem' }}>
-{`cargo build --target wasm32-wasip1 --release
-outlayer upload target/wasm32-wasip1/release/random-example.wasm
+{`rustup target add wasm32-wasip2
+cargo build --release --target wasm32-wasip2
+outlayer upload target/wasm32-wasip2/release/random-example.wasm
 # prints SHA256 and: FastFS URL: https://test.fastfs.io/alice.testnet/outlayer.testnet/<sha256>.wasm
 outlayer deploy random-example <FastFS URL>   # creates the project or adds a version, activates it`}
           </SyntaxHighlighter>
@@ -200,7 +201,7 @@ near call outlayer.testnet request_execution '{
     "WasmUrl": {
       "url": "https://test.fastfs.io/alice.testnet/outlayer.testnet/<sha256>.wasm",
       "hash": "<sha256>",
-      "build_target": "wasm32-wasip1"
+      "build_target": "wasm32-wasip2"
     }
   },
   "input_data": "{\\"min\\": 1, \\"max\\": 100}",
@@ -294,7 +295,7 @@ impl CoinFlipContract {
         // Request random number from OutLayer
         // Or a direct run of a published file:
         //   json!({"WasmUrl": {"url": "https://test.fastfs.io/.../<sha256>.wasm",
-        //          "hash": "<sha256>", "build_target": "wasm32-wasip1"}})
+        //          "hash": "<sha256>", "build_target": "wasm32-wasip2"}})
         ext_outlayer::ext(OUTLAYER_CONTRACT_ID.parse().unwrap())
             .with_attached_deposit(NearToken::from_yoctonear(attached))
             .with_unused_gas_weight(1)

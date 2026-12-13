@@ -5,7 +5,7 @@ import { ExampleCard, UseCasesSection, KeyFeaturesSection, TechnicalDetailsSecti
 export function PrivateDaoExample() {
   const badges = (
     <>
- <span className="ml-3 text-sm bg-card-muted text-foreground px-3 py-1 rounded">WASI P1</span>
+ <span className="ml-3 text-sm bg-card-muted text-foreground px-3 py-1 rounded">WASI P2</span>
  <span className="ml-2 text-sm bg-destructive/10 text-destructive-text px-3 py-1 rounded">Advanced</span>
     </>
   );
@@ -146,8 +146,8 @@ openssl rand -hex 32 > dao_master_secret.txt
 # 2. Clone, build and publish the WASI module
 git clone https://github.com/out-layer/private-dao-example.git
 cd private-dao-example
-cargo build --target wasm32-wasip1 --release
-outlayer upload target/wasm32-wasip1/release/private-dao-example.wasm   # prints SHA256 and the FastFS URL
+cargo build --release --target wasm32-wasip2
+outlayer upload target/wasm32-wasip2/release/private-dao-example.wasm   # prints SHA256 and the FastFS URL
 outlayer deploy private-dao-example <FastFS URL>
 
 # 3. Store master secret for the project (encrypted in keystore)
@@ -228,20 +228,19 @@ npm run build
       ]} />
 
       <TechnicalDetailsSection items={[
- <><strong>WASI Version:</strong> Preview 1 (<code>wasm32-wasip1</code>)</>,
+ <><strong>WASI Version:</strong> Preview 2 (<code>wasm32-wasip2</code>)</>,
  <><strong>Language:</strong> Rust</>,
  <><strong>Cryptography:</strong> ECIES (secp256k1), HKDF-SHA256, Merkle trees</>,
  <><strong>Secrets:</strong> Required (<code>DAO_MASTER_SECRET</code>)</>,
  <><strong>Frontend:</strong> React with NEAR Wallet integration</>,
- <><strong>Build:</strong> <code>cargo build --target wasm32-wasip1 --release</code></>,
- <><strong>Size:</strong> ~1.2MB compiled WASM</>
+ <><strong>Build:</strong> <code>cargo build --release --target wasm32-wasip2</code></>
       ]} />
 
       <LearnMoreSection>
  <ul className="text-sm text-foreground space-y-1">
           <li>
- <Link href="/docs/wasi#wasi-preview-1" className="text-accent-text hover:underline">
-              WASI Preview 1 Documentation
+ <Link href="/docs/wasi#wasi-preview" className="text-accent-text hover:underline">
+              WASI Preview 2 Documentation
             </Link>
           </li>
           <li>

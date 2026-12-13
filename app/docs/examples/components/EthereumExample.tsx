@@ -143,7 +143,7 @@ near contract call-function as-transaction outlayer.testnet request_execution \\
       <LearnMoreSection>
  <ul className="text-sm text-foreground space-y-1">
           <li>
- <Link href="/docs/wasi#wasi-preview-2" className="text-accent-text hover:underline">
+ <Link href="/docs/wasi#wasi-preview" className="text-accent-text hover:underline">
               WASI Preview 2 Documentation
             </Link>
           </li>

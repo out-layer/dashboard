@@ -94,13 +94,6 @@ Examples:
  <li>Enter the WASM URL and its SHA256 (e.g. the FastFS URL and hash <code>outlayer upload</code> prints)</li>
  <li>Click &quot;Create Project&quot;</li>
         </ol>
-
- <div className="bg-card-muted border-l-4 border-border p-4 mb-6">
- <p className="text-sm text-foreground">
- <strong>Important:</strong> Persistent storage requires <strong>WASI Preview 2</strong> (wasm32-wasip2).
-            Make sure to select this build target when creating your project. WASI P1 does not support storage.
-          </p>
-        </div>
       </section>
 
       {/* How Project Binding Works */}
@@ -359,13 +352,6 @@ let name = std::env::var("OUTLAYER_PROJECT_NAME").ok();
           Storage is encrypted using the keystore TEE and isolated per user.
         </p>
 
- <div className="bg-card-muted border-l-4 border-border p-4 mb-6">
- <p className="text-sm text-foreground">
- <strong>Requires WASI Preview 2:</strong> Storage host functions are only available in WASI P2 components (wasm32-wasip2).
-            WASI P1 modules do not have access to persistent storage.
-          </p>
-        </div>
-
  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
  <div className="border border-border rounded-lg p-4 bg-card-muted">
  <h4 className="font-semibold text-foreground mb-2">Encrypted</h4>
@@ -467,7 +453,6 @@ let name = std::env::var("OUTLAYER_PROJECT_NAME").ok();
  <AnchorHeading id="best-practices">Best Practices</AnchorHeading>
 
  <ul className="list-disc list-inside text-foreground space-y-2">
- <li>Use <strong>WASI Preview 2</strong> (wasm32-wasip2) build target for storage support</li>
  <li>Use descriptive project names that reflect functionality</li>
  <li>Tag your git commits (e.g., <code>v1.0.0</code>) before adding versions</li>
  <li>Test new versions via version_key before setting as active</li>
@@ -500,7 +485,7 @@ let name = std::env::var("OUTLAYER_PROJECT_NAME").ok();
  <Link href="/docs/wasi" className="text-accent-text hover:underline">
               Building OutLayer App
             </Link>
-            {' '}- WASI P1 vs P2, building WASM modules
+            {' '}- WASI Preview 2 components, building WASM modules
           </li>
           <li>
  <Link href="/docs/pricing" className="text-accent-text hover:underline">

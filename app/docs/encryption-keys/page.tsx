@@ -312,13 +312,6 @@ export default function EncryptionKeysDocsPage() {
               and handed to the worker for that one run. It lives in that run&apos;s memory only — never in
               the environment, stdin or a log — and is dropped with it.
             </li>
-            <li>
-              Only a <C>wasm32-wasip2</C> component can use it. See{' '}
-              <Link href="/docs/wasi#wasi-preview" className="text-accent-text underline">
-                WASI Preview 1 vs Preview 2
-              </Link>
-              .
-            </li>
             <li>Symmetric 256-bit keys are considered adequate against quantum attacks.</li>
           </ul>
           <h3 className="text-lg font-semibold mt-4 mb-2">What it is for</h3>
@@ -656,10 +649,6 @@ export default function EncryptionKeysDocsPage() {
           <Table
             head={['Cause', 'What clears it']}
             rows={[
-              [
-                <span key="c">a <C>wasm32-wasip1</C> build declares keys</span>,
-                <span key="f">build for <C>wasm32-wasip2</C></span>,
-              ],
               [
                 <span key="c">
                   more than 3 encryption keys, a bad <C>path</C> or one declared twice, an unknown field (

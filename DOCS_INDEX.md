@@ -76,9 +76,9 @@ dashboard/app/docs/
 
 | Example Name | Source Location | README | Dashboard Page | Status | WASI | Level |
 |--------------|----------------|--------|----------------|--------|------|-------|
-| **random-example** | `wasi-examples/random-example/` | ✅ | `/docs/examples#random-ark` | ✅ Shown | P1 | Beginner |
-| **vrf-example** | `wasi-examples/vrf-example/` | ✅ | `/docs/examples#vrf-ark` | ✅ Shown | P1 | Intermediate |
-| **echo-example** | `wasi-examples/echo-example/` | ✅ | `/docs/examples#echo-ark` | ✅ Shown | P1 | Beginner |
+| **random-example** | `wasi-examples/random-example/` | ✅ | `/docs/examples#random-ark` | ✅ Shown | P2 | Beginner |
+| **vrf-example** | `wasi-examples/vrf-example/` | ✅ | `/docs/examples#vrf-ark` | ✅ Shown | P2 | Intermediate |
+| **echo-example** | `wasi-examples/echo-example/` | ✅ | `/docs/examples#echo-ark` | ✅ Shown | P2 | Beginner |
 | **ai-example** | `wasi-examples/ai-example/` | ✅ | `/docs/examples#ai-ark` | ✅ Shown | P2 | Intermediate |
 | **weather-example** | `wasi-examples/weather-example/` | ✅ | `/docs/examples#weather-ark` | ✅ Shown | P2 | Intermediate |
 | **oracle-example** | `wasi-examples/oracle-example/` | ✅ | `/docs/examples#oracle-ark` | ✅ Shown | P2 | Advanced |
@@ -103,7 +103,7 @@ dashboard/app/docs/
     id="example-name-ark"
     badges={
       <>
-        <span className="ml-3 text-sm bg-blue-100 text-blue-800 px-3 py-1 rounded">WASI P1/P2</span>
+        <span className="ml-3 text-sm bg-blue-100 text-blue-800 px-3 py-1 rounded">WASI P2</span>
         <span className="ml-2 text-sm bg-green-100 text-green-800 px-3 py-1 rounded">Beginner/Intermediate/Advanced</span>
       </>
     }
@@ -156,7 +156,7 @@ dashboard/app/docs/
   {/* Technical Details (optional) */}
   <h4 className="font-semibold text-gray-900 mb-2">Technical Details</h4>
   <ul className="list-disc list-inside text-gray-700 mb-4 space-y-1 text-sm">
-    <li><strong>WASI Version:</strong> Preview 1 / Preview 2</li>
+    <li><strong>WASI Version:</strong> Preview 2</li>
     <li><strong>Language:</strong> Rust</li>
     <li><strong>Secrets:</strong> Required / Optional / Not needed</li>
     <li><strong>Network:</strong> Required / Not needed</li>
@@ -287,7 +287,6 @@ const pageStructure = {
 ## Badges
 
 ### WASI Version
-- `WASI P1` - WASI Preview 1 (`wasm32-wasip1`) - blue badge
 - `WASI P2` - WASI Preview 2 (`wasm32-wasip2`) - blue badge
 
 ### Difficulty Level

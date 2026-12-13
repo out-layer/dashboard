@@ -4,7 +4,7 @@ import { ExampleCard, UseCasesSection, KeyFeaturesSection, TechnicalDetailsSecti
 export function VrfExample() {
   const badges = (
     <>
- <span className="ml-3 text-sm bg-card-muted text-foreground px-3 py-1 rounded">WASI P1</span>
+ <span className="ml-3 text-sm bg-card-muted text-foreground px-3 py-1 rounded">WASI P2</span>
  <span className="ml-2 text-sm bg-card-muted text-foreground px-3 py-1 rounded">Intermediate</span>
     </>
   );
@@ -96,7 +96,7 @@ let side = (bytes as u64 * 2 / (u32::MAX as u64 + 1)) as u32; // 0 or 1`}
       ]} />
 
       <TechnicalDetailsSection items={[
- <><strong>WASI Version:</strong> Preview 1 (<code>wasm32-wasip1</code>)</>,
+ <><strong>WASI Version:</strong> Preview 2 (<code>wasm32-wasip2</code>)</>,
  <><strong>Language:</strong> Rust with <code>outlayer</code> SDK</>,
  <><strong>Entry Point:</strong> <code>main()</code> reads stdin JSON, writes stdout JSON</>,
  <><strong>Crypto:</strong> Ed25519 (deterministic, RFC 8032) + SHA-256</>,

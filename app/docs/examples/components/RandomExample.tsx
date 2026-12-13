@@ -4,7 +4,7 @@ import { ExampleCard, UseCasesSection, KeyFeaturesSection, TechnicalDetailsSecti
 export function RandomExample() {
   const badges = (
     <>
- <span className="ml-3 text-sm bg-card-muted text-foreground px-3 py-1 rounded">WASI P1</span>
+ <span className="ml-3 text-sm bg-card-muted text-foreground px-3 py-1 rounded">WASI P2</span>
  <span className="ml-2 text-sm bg-card-muted text-foreground px-3 py-1 rounded">Beginner</span>
     </>
   );
@@ -18,7 +18,7 @@ export function RandomExample() {
       playgroundId="random-number-generator"
     >
  <p className="text-foreground mb-4">
-        Generate cryptographically secure random numbers inside TEE (Trusted Execution Environment) using WASI&apos;s random_get interface.
+        Generate cryptographically secure random numbers inside TEE (Trusted Execution Environment) through WASI&apos;s random interface (<code>wasi:random</code>).
       </p>
 
       <UseCasesSection items={[
@@ -53,7 +53,7 @@ export function RandomExample() {
       />
 
       <HowItWorksSection items={[
- <>WASM calls <code>random_get</code> WASI function</>,
+ <>WASM requests random bytes through WASI (<code>wasi:random</code>)</>,
         'Worker runtime requests entropy from TEE hardware',
         "Random bytes are generated using CPU's secure random number generator",
         'Numbers are scaled to requested range (min-max)',
@@ -61,19 +61,18 @@ export function RandomExample() {
       ]} />
 
       <TechnicalDetailsSection items={[
- <><strong>WASI Version:</strong> Preview 1 (<code>wasm32-wasip1</code>)</>,
+ <><strong>WASI Version:</strong> Preview 2 (<code>wasm32-wasip2</code>)</>,
  <><strong>Language:</strong> Rust with <code>getrandom</code> crate</>,
  <><strong>Entry Point:</strong> <code>main()</code> reads stdin, writes stdout</>,
  <><strong>Dependencies:</strong> <code>serde_json</code> for JSON parsing</>,
- <><strong>Build:</strong> <code>cargo build --target wasm32-wasip1 --release</code></>,
- <><strong>Size:</strong> ~200KB compiled WASM</>
+ <><strong>Build:</strong> <code>cargo build --release --target wasm32-wasip2</code></>
       ]} />
 
       <LearnMoreSection>
  <ul className="text-sm text-foreground space-y-1">
           <li>
- <Link href="/docs/wasi#wasi-preview-1" className="text-accent-text hover:underline">
-              WASI Preview 1 Documentation
+ <Link href="/docs/wasi#wasi-preview" className="text-accent-text hover:underline">
+              WASI Preview 2 Documentation
             </Link>
           </li>
           <li>

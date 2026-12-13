@@ -54,13 +54,6 @@ serde_json = "1.0"`}
           {`rustup target add wasm32-wasip2
 cargo build --target wasm32-wasip2 --release`}
         </SyntaxHighlighter>
-
- <div className="bg-destructive/10 border-l-4 border-destructive/50 p-4 mb-6">
- <p className="text-sm text-destructive-text">
- <strong>WASI Preview 2 required.</strong> The SDK will fail to compile if you target
- <code> wasm32-wasip1</code> or <code>wasm32-wasi</code>. You must use <code>wasm32-wasip2</code>.
-          </p>
-        </div>
       </section>
 
       {/* When to use */}

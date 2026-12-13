@@ -65,7 +65,7 @@ export default function NearIntegrationPage() {
  <ul className="list-disc list-inside text-sm text-foreground ml-4 space-y-1">
  <li><code className="bg-card-muted px-2 py-1 rounded">url</code>: <code className="bg-card-muted px-1 rounded">https://</code> URL of the WASM file on the default port (e.g., a FastFS URL from <code className="bg-card-muted px-1 rounded">outlayer upload</code>)</li>
  <li><code className="bg-card-muted px-2 py-1 rounded">hash</code>: SHA256 of the WASM file</li>
- <li><code className="bg-card-muted px-2 py-1 rounded">build_target</code>: &quot;wasm32-wasip1&quot; or &quot;wasm32-wasip2&quot;</li>
+ <li><code className="bg-card-muted px-2 py-1 rounded">build_target</code>: Optional. &quot;wasm32-wasip2&quot;, the target used when it is omitted</li>
                   </ul>
  <p className="text-xs text-muted-foreground mt-1">A project version&apos;s source is always a WasmUrl.</p>
                 </div>

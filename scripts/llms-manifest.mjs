@@ -79,7 +79,7 @@ export const SECTIONS = [
         title: 'WASI Guide',
         path: '/docs/wasi',
         summary:
-          'Writing the agent itself: WASI Preview 1 vs. Preview 2, supported languages, host functions, resource limits, local testing, common pitfalls',
+          'Writing the agent itself: WASI Preview 2 components, supported languages, host functions, resource limits, local testing, common pitfalls',
       },
       {
         title: 'Developer Guide',

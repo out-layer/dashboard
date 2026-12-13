@@ -40,7 +40,6 @@ export default function StoragePage() {
  <div className="bg-card-muted border-l-4 border-border p-4 mb-8">
  <p className="text-sm text-foreground">
  <strong>Requires Projects:</strong> Storage is only available for code deployed as a <Link href="/docs/projects" className="text-accent-text hover:underline font-medium">Project</Link>.
- You must use <strong>WASI Preview 2</strong> (wasm32-wasip2) build target.
         </p>
       </div>
 
@@ -639,7 +638,6 @@ curl -X POST https://api.outlayer.ai/public/storage/batch \
  <AnchorHeading id="best-practices">Best Practices</AnchorHeading>
 
  <ul className="list-disc list-inside text-foreground space-y-2">
- <li>Use <strong>WASI Preview 2</strong> (wasm32-wasip2) build target</li>
  <li>Use key prefixes for organization (e.g., <code>user:alice:settings</code>)</li>
  <li>Use <code>increment</code>/<code>decrement</code> for counters instead of get+set</li>
  <li>Use <code>set_if_absent</code> for one-time initialization</li>
@@ -662,7 +660,7 @@ curl -X POST https://api.outlayer.ai/public/storage/batch \
  <Link href="/docs/wasi" className="text-accent-text hover:underline">
               Building OutLayer App
             </Link>
-            {' '}- WASI P1 vs P2, building WASM modules
+            {' '}- WASI Preview 2 components, building WASM modules
           </li>
           <li>
  <Link href="/docs/examples" className="text-accent-text hover:underline">

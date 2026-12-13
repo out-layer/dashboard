@@ -30,34 +30,21 @@ export default function WasiSection() {
         </section>
 
         <section id="wasi-preview">
- <AnchorHeading id="wasi-preview">WASI Preview 1 vs Preview 2</AnchorHeading>
+ <AnchorHeading id="wasi-preview">WASI Preview 2</AnchorHeading>
  <p className="text-foreground mb-3">
-            OutLayer supports both WASI P1 and P2 standards. Choose based on your requirements:
+            OutLayer compiles and runs WASI Preview 2 components, target <code className="bg-card-muted px-2 py-1 rounded">wasm32-wasip2</code>.
+            A request or project with no <code className="bg-card-muted px-2 py-1 rounded">build_target</code> is built and run as <code className="bg-card-muted px-2 py-1 rounded">wasm32-wasip2</code>.
           </p>
  <div className="bg-card-muted p-4 rounded-lg space-y-3">
-            <div>
- <strong className="text-foreground">WASI Preview 1 (P1)</strong>
- <ul className="list-disc list-inside text-foreground ml-4 mt-1">
- <li>Target: <code className="bg-card-muted px-2 py-1 rounded">wasm32-wasip1</code></li>
- <li>Use for: Simple computations, random numbers, basic I/O</li>
- <li>Binary size: Smaller (~100-200KB)</li>
- <li>Compilation: Faster</li>
- <li>Stability: Mature and stable</li>
-              </ul>
-            </div>
-            <div>
- <strong className="text-foreground">WASI Preview 2 (P2)</strong>
- <ul className="list-disc list-inside text-foreground ml-4 mt-1">
- <li>Target: <code className="bg-card-muted px-2 py-1 rounded">wasm32-wasip2</code></li>
- <li>Use for: HTTP requests, complex I/O, modern features</li>
- <li>Binary size: Larger (~500KB-1MB)</li>
+ <ul className="list-disc list-inside text-foreground ml-4">
+ <li>Target: <code className="bg-card-muted px-2 py-1 rounded">wasm32-wasip2</code> (<code className="bg-card-muted px-2 py-1 rounded">rustup target add wasm32-wasip2</code>)</li>
+ <li>Build: <code className="bg-card-muted px-2 py-1 rounded">cargo build --release --target wasm32-wasip2</code>, output in <code className="bg-card-muted px-2 py-1 rounded">target/wasm32-wasip2/release/&lt;name&gt;.wasm</code></li>
  <li>Features: HTTP client and the OutLayer host interfaces. No files and no raw sockets: a run keeps its data in memory</li>
- <li>Requires: wasmtime 28+</li>
-              </ul>
-            </div>
+ <li>Local runtime: wasmtime 28+</li>
+            </ul>
           </div>
  <p className="text-foreground mt-3">
- <strong>Rule of thumb:</strong> Use P1 unless you need HTTP or advanced I/O.
+            A WASI Preview 1 module (<code className="bg-card-muted px-2 py-1 rounded">wasm32-wasip1</code> or <code className="bg-card-muted px-2 py-1 rounded">wasm32-wasi</code>), or a request or project whose <code className="bg-card-muted px-2 py-1 rounded">build_target</code> names one of them, is refused before it runs with a &quot;not supported&quot; error, and nothing is charged.
           </p>
         </section>
 
@@ -69,9 +56,9 @@ export default function WasiSection() {
  <ul className="list-disc list-inside space-y-2 text-foreground mt-2">
  <li><strong>stdin/stdout:</strong> Read JSON input data, write JSON output results</li>
  <li><strong>Environment variables:</strong> Access encrypted secrets via <code className="bg-card-muted px-2 py-1 rounded">std::env::var()</code></li>
- <li><strong>Random numbers:</strong> Cryptographically secure random generation (WASI P1 & P2)</li>
- <li><strong>HTTP requests:</strong> Make external API calls (WASI P2 only, via <code className="bg-card-muted px-2 py-1 rounded">wasi-http-client</code>)</li>
- <li><strong>Persistent storage:</strong> Encrypted key-value storage (WASI P2 only, via <code className="bg-card-muted px-2 py-1 rounded">outlayer</code> SDK from <a href="https://crates.io/crates/outlayer" target="_blank" rel="noopener noreferrer" className="text-accent-text hover:underline">crates.io</a>)</li>
+ <li><strong>Random numbers:</strong> Cryptographically secure random generation</li>
+ <li><strong>HTTP requests:</strong> Make external API calls (via <code className="bg-card-muted px-2 py-1 rounded">wasi-http-client</code>)</li>
+ <li><strong>Persistent storage:</strong> Encrypted key-value storage (via <code className="bg-card-muted px-2 py-1 rounded">outlayer</code> SDK from <a href="https://crates.io/crates/outlayer" target="_blank" rel="noopener noreferrer" className="text-accent-text hover:underline">crates.io</a>)</li>
  <li><strong>File I/O (limited):</strong> Basic file operations in sandboxed environment</li>
  <li><strong>NEAR context:</strong> Access execution metadata via env vars (<code className="bg-card-muted px-2 py-1 rounded">NEAR_SENDER_ID</code>, <code className="bg-card-muted px-2 py-1 rounded">NEAR_BLOCK_HEIGHT</code>, etc.)</li>
           </ul>
@@ -190,7 +177,6 @@ world rpc-host {
  <div className="bg-card-muted border-l-4 border-border p-4">
  <h4 className="font-semibold text-foreground mb-2">Requirements</h4>
  <ul className="list-disc list-inside text-sm text-foreground space-y-1">
- <li><strong>WASI Preview 2:</strong> Host functions require <code className="bg-card-muted px-1 rounded">wasm32-wasip2</code> target</li>
  <li><strong>Signer credentials:</strong> Must provide <code className="bg-card-muted px-1 rounded">NEAR_SENDER_PRIVATE_KEY</code> via secrets</li>
  <li><strong>NEAR tokens:</strong> Signer account must have sufficient balance for gas and deposits</li>
             </ul>
@@ -241,7 +227,7 @@ world rpc-host {
                     <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
                   </svg>
                 </a>
- <span className="ml-2 text-xs bg-card-muted text-foreground px-2 py-1 rounded">P1</span>
+ <span className="ml-2 text-xs bg-card-muted text-foreground px-2 py-1 rounded">P2</span>
               </h4>
  <p className="text-sm text-muted-foreground">Random number generation (starter example)</p>
             </div>
@@ -256,7 +242,7 @@ world rpc-host {
                     <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
                   </svg>
                 </a>
- <span className="ml-2 text-xs bg-card-muted text-foreground px-2 py-1 rounded">P1</span>
+ <span className="ml-2 text-xs bg-card-muted text-foreground px-2 py-1 rounded">P2</span>
               </h4>
  <p className="text-sm text-muted-foreground">NEAR context & environment variables</p>
             </div>
@@ -362,7 +348,7 @@ world rpc-host {
                     <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/>
                   </svg>
                 </a>
- <span className="ml-2 text-xs bg-card-muted text-foreground px-2 py-1 rounded">P1</span>
+ <span className="ml-2 text-xs bg-card-muted text-foreground px-2 py-1 rounded">P2</span>
  <span className="ml-2 text-xs bg-destructive/10 text-destructive-text px-2 py-1 rounded">Advanced</span>
               </h4>
  <p className="text-sm text-muted-foreground">Anonymous DAO voting with cryptographic privacy (ECIES, HKDF, Merkle trees)</p>
@@ -423,7 +409,7 @@ world rpc-host {
           </p>
 
  <pre className="bg-gray-900 text-gray-100 p-4 rounded-lg overflow-x-auto text-sm mb-3">
-{`# Build a local project for WASI Preview 2 (default target: wasm32-wasip1)
+{`# Build a local project
 ./scripts/build_github_wasm.sh --dir ./my-project --target wasm32-wasip2
 
 # Build twice from scratch and check the bytes match
@@ -431,15 +417,6 @@ world rpc-host {
 
 # Prints the SHA256 of the built wasm; --keep leaves the .wasm on disk to upload`}
           </pre>
-
- <div className="bg-card-muted border-l-4 border-border p-3 mb-4">
- <p className="text-sm text-foreground">
- <strong>Troubleshooting:</strong> If you get <code className="bg-card-muted px-1 rounded">cabi_realloc</code> error with wasm32-wasip2,
-              it means the project is not configured as a WASI P2 component. WASI Preview 2 requires projects to be built as components
-              (using cargo-component) and export special memory management functions. Most existing projects are written for WASI P1.
- Solution: Use <code className="bg-card-muted px-1 rounded">wasm32-wasip1</code> instead.
-            </p>
-          </div>
 
  <h4 className="text-lg font-semibold mb-2 mt-4">Option 2: WASI Test Runner (Full Validation)</h4>
  <p className="text-foreground mb-3">
@@ -465,7 +442,7 @@ cargo build --release
   --verbose
 
 # Example output:
-#  Detected: WASI Preview 1 Module
+#  Detected: WASI Preview 2 Component
 #  Execution successful!
 #  Fuel consumed: 456789 instructions
 #  Output: {"result":"success"}
@@ -476,7 +453,7 @@ cargo build --release
  <strong>What it validates:</strong>
           </p>
  <ul className="list-disc list-inside text-foreground ml-4 space-y-1 mb-3">
- <li>Binary format (WASI P1 or P2)</li>
+ <li>Binary format (a WASI Preview 2 component)</li>
  <li>Fuel metering (instruction counting)</li>
  <li>Input/output handling (stdin → stdout)</li>
  <li>Resource limits enforcement</li>
@@ -491,10 +468,7 @@ cargo build --release
 {`# Install wasmtime
 curl https://wasmtime.dev/install.sh -sSf | bash
 
-# Test WASI P1 binary
-echo '{"value":21}' | wasmtime your-app.wasm
-
-# Test WASI P2 component
+# Test the component
 echo '{"prompt":"test"}' | wasmtime your-app.wasm
 
 # Test with environment variables
@@ -512,10 +486,6 @@ echo '{"message":"test"}' | wasmtime --env SECRET=my-key your-app.wasm`}
  <div className="bg-destructive/10 border-l-4 border-destructive/50 p-3">
  <strong className="text-destructive-text">Empty output</strong>
  <p className="text-foreground mt-1">Forgot to call <code>io::stdout().flush()?</code> after writing</p>
-            </div>
- <div className="bg-destructive/10 border-l-4 border-destructive/50 p-3">
- <strong className="text-destructive-text">HTTP requests fail</strong>
- <p className="text-foreground mt-1">Using WASI P1 instead of P2 - HTTP requires <code>wasm32-wasip2</code> target</p>
             </div>
  <div className="bg-destructive/10 border-l-4 border-destructive/50 p-3">
  <strong className="text-destructive-text">Contract request fails with <code>output_storage_unpaid</code></strong>

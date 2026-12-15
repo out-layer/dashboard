@@ -770,7 +770,8 @@ outlayer secrets access --project alice.near/oracle --drop-callers              
 outlayer secrets update '{"NEW_KEY":"val"}' --project alice.near/my-agent
 outlayer secrets update --generate PROTECTED_NEW:ed25519
 
-# Generation types: hex16, hex32, hex64, ed25519, ed25519_seed, password, password:N
+# Generation types: hex16, hex32, hex64, ed25519, ed25519_seed, password, password:N (N = 1–1024)
+# At most 16 generated secrets per request
 
 # List / delete
 outlayer secrets list
@@ -5440,9 +5441,11 @@ after funds have arrived means a new, empty address.
 
 Two things a sub-key is not. It is not a separate authority: the owner's
 `evm_sign` policy governs every sub-key exactly as it governs the wallet's own
-key, and whoever holds the wallet's API key can sign for any path from outside
-the enclave — the isolation runs one way: a connector cannot reach the wallet's
-key, the wallet's owner can reach every connector's. And it is not stored anywhere: the address is derived on request,
+key. And it is not a key the wallet's API key signs with: a `connector.*` path
+signs only on the worker's internal lane, for the connector whose verified
+manifest names it, so the owner's connector policy is enforced on every
+signature; over the API key such a path is refused (its address stays
+readable). And it is not stored anywhere: the address is derived on request,
 so the only record of which sub-keys a wallet ever used is the coordinator's
 log. Pick labels by purpose and keep them stable — a renamed label is a new
 address with an empty balance.
@@ -7858,9 +7861,11 @@ The model is deliberately narrow: **the client builds and broadcasts; the keysto
 secp256k1 key of the same wallet — seed `subkey:{id}:evm:{sub_path}`, under its
 own root so that no key-exporting endpoint of the keystore can spell it. It is
 a separate **address** under the wallet's one authority, not a separate
-authority: whoever holds the wallet's API key can sign for any path, and the
-owner's policy governs every path alike, through the same `evm_sign`
-capability. What a path buys is separation of balances — a connector's trading
+authority: the owner's policy governs every path alike, through the same
+`evm_sign` capability. The wallet's API key signs for any path but a
+connector's (`connector.*`): those sign only for the connector, on the
+worker's internal lane, so its connector policy applies; over the API key they
+are refused, and their address stays readable. What a path buys is separation of balances — a connector's trading
 key and its bridge key are different addresses, and neither is the wallet's;
 which path an integration may use is decided by whoever forwards it. The empty
 path is the wallet's own key — from the HTTPS API; a WASI guest never reaches
@@ -9520,13 +9525,14 @@ create, and that contract becomes the issuer of your master secret:
 | The vault has no full-access key from the moment it is deployed | It is created in a single atomic transaction; its only key is a function-call key restricted to the MPC derivation call. That key cannot add keys, deploy code, or call anything else |
 | The code is a version the DAO approved | The contract is referenced by hash as a published global contract. `outlayer vault verify <vault_id>` runs five independent on-chain checks, including that the hash is on the DAO's whitelist and that no unexpected access key exists |
 | Your master is derived through the MPC network from **your** account | The derivation is a transaction on your vault, so its identity, and every issuance of it, are yours to audit |
-| You can take it over unilaterally | Your parent account starts recovery; after an exit window you chose at deployment and that is readable on chain before anyone deposits, `finalize_recovery` deletes every OutLayer key and installs your key as the vault's only full-access key |
+| You can take it over unilaterally | Your parent account starts recovery; after an exit window you chose at deployment, `finalize_recovery` deletes every OutLayer key and installs your key as the vault's only full-access key |
 | You can take it over if we stop | If the DAO declares cessation, the same recovery opens on a fixed delay without any further action from us |
 
-The trade-off is stated plainly on the vaults documentation: after the
-exit window, the vault's parent can move the funds. That is the escape
-hatch working as designed, and it is why the window is on chain for
-counterparties to read before they deposit.
+The trade-off is stated plainly on the vaults documentation: the
+vault's parent can take the keys of the vault's wallets whenever it
+chooses, and OutLayer does not protect the vault's users from that.
+That is the escape hatch working as designed; whoever deposits into a
+vault's wallet trusts its parent as a custodian.
 
 ## 8. Leaving OutLayer
 
@@ -11020,7 +11026,7 @@ consent: each is a contract on NEAR, the NEAR MPC network, and a tool you run yo
 | **Wait before the keys leave** | — | 24–48 hours, chosen by the owner | 1–30 days, chosen at deployment |
 | **What leaves** | — | the keys of every wallet of the owner | the keys of the vault's wallets and every secret bound to the vault |
 | **Addresses afterwards** | — | the same addresses, signed for with keys you derive | the same addresses, signed for with keys you derive |
-| **Coming back** | — | the same account gets new wallets, at new addresses | the vault is out for good; a new vault is a new one |
+| **Coming back** | — | the same account gets new wallets, at new addresses | the vault is out; its master stays the parent's, also if the same vault id is created again |
 | **Works if OutLayer stops** | no | yes: the escrow of the keys is in the DAO contract, the key that opens it comes from NEAR MPC | yes; and a cessation declared by the DAO opens recovery on its own |
 | **Can it be taken away** | — | by an upgrade of the DAO contract, which runs no earlier than the governance delay after its vote — time to leave first | no: a vault's code is fixed when it is deployed |
 | **Who can hold it back** | — | the exit approvers, if the owner named any (a locked policy needs them) | nobody: the parent stands above every policy |
@@ -11589,14 +11595,17 @@ control of the vault:
    it every wallet key and every secret encrypted under that vault.
 
 That is the sovereignty feature working as designed. For end-users:
+**the vault's parent can take every key of the vault's wallets
+whenever it chooses, and OutLayer does not protect you from that.**
+Deposit into a vault's wallet only as far as you trust its parent, as
+you would trust a custodian.
 
-- Treat the customer as you would if they ran custody themselves:
-  after the exit window they CAN move the funds.
-- Read `unilateral_exit_window_secs` via `outlayer vault status
-  <vault_id>` BEFORE depositing. A long window is a promise not to
-  exit for that long; the 1-day minimum reserves a quick exit.
-- `get_recovery_state()` is observable in real time; a watcher gets
-  the full exit window of warning before the customer gains control.
+- The exit window and `get_recovery_state()` do not change this. A
+  parent that has exited once can delete the vault account and create
+  it again under the same id, with the same approved code and the same
+  TEE key: the DAO still answers `is_vault_verified == true`, `outlayer
+  vault status` shows it locked with no recovery, and the keystore
+  serves it with the master the parent already holds.
 - A `parent` controlled by a multisig or a contract shifts the trust
   from "the customer" to "the customer's signers".
 
@@ -11625,7 +11634,9 @@ exit — name it only from `parent`'s own account.
 ### Who can derive a vault's master
 
 Only the keystore, while the vault is locked, and the parent, after
-it has finalized a recovery:
+it has finalized a recovery. The parent keeps the master after that:
+a vault deleted and created again under the same id is served again,
+with the same master ([For end-users](#what-it-does-not-guarantee-at-this-stage)).
 
 * `request_master` is the vault's only path to MPC, and it is a
   self-call: a transaction from any other account is refused
@@ -12249,7 +12260,10 @@ A copy of the master taken before the exit is not affected by it — see
   the wallet's NEAR key comes only from the master this exit recovers:
   Phase A, then B.1 and B.2, then the same close and claim.
 - **The dashboard** shows the vault as `UNLOCKED (recovered)`. Unlock
-  is one-way: no method re-locks a vault.
+  is one-way for this account: no method re-locks it. An account
+  deleted and created again under the same id is a vault the DAO
+  still counts as verified, and OutLayer serves it again — with the
+  master you already hold.
 
 You can deploy a **new** vault under the same parent at any time, on
 another sub-account name (`outlayer vault init --name <other>`).

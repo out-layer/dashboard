@@ -195,9 +195,9 @@ export default function ProjectsPage() {
         source,
       };
 
-      // Estimate deposit needed (project base + version)
-      // Using 0.01 NEAR as a safe estimate
-      const depositEstimate = '10000000000000000000000'; // 0.01 NEAR
+      // The contract charges the bytes the project and its first version
+      // write and refunds the rest: 0.05 NEAR covers the longest source.
+      const depositEstimate = '50000000000000000000000'; // 0.05 NEAR
 
       const action = actionCreators.functionCall(
         'create_project',
@@ -234,7 +234,9 @@ export default function ProjectsPage() {
         set_active: formData.setActive,
       };
 
-      const depositEstimate = '5000000000000000000000'; // 0.005 NEAR
+      // The bytes the version writes, plus its key's bytes for when it becomes
+      // active; the contract refunds the rest. 0.05 NEAR covers the longest.
+      const depositEstimate = '50000000000000000000000'; // 0.05 NEAR
 
       const action = actionCreators.functionCall(
         'add_version',

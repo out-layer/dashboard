@@ -59,7 +59,7 @@ export default function SecretsSection() {
  <li>Perfect for derivation keys, signing keys, encryption keys</li>
  <li className="text-foreground">Must start with <code className="bg-card-muted px-1 rounded">PROTECTED_*</code> prefix (proves TEE generation)</li>
  <li>Example: <code className="bg-card-muted px-2 py-1 rounded">PROTECTED_MASTER_KEY</code></li>
- <li>Types: hex32/64, ED25519, password:N</li>
+ <li>Types: hex32/64, ED25519, password:N (N = 1–1024); at most 16 per request</li>
                 </ul>
               </div>
             </div>

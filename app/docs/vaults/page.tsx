@@ -551,9 +551,9 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
 
  <h4 className="font-semibold mt-3 mb-1">2. Could the customer drain the vault later?</h4>
  <p className="text-sm text-foreground mb-3">
-          <strong>Yes &mdash; after the configured unilateral exit
-          window.</strong> This is the explicit sovereignty feature
- the vault provides. After waiting <code>unilateral_exit_window_secs</code>
+          <strong>Yes &mdash; whenever it chooses, and OutLayer does not
+          protect you from that.</strong> This is the explicit sovereignty
+          feature the vault provides. After waiting <code>unilateral_exit_window_secs</code>
           (1&ndash;30 days on mainnet, chosen at deploy and visible
           on chain), the customer&rsquo;s parent account calls <code>finalize_recovery(new_parent_pubkey)</code>: the
           contract atomically deletes every OutLayer TEE key and
@@ -572,13 +572,13 @@ MPC_PUBLIC_KEY='bls12381g2:...' \\
  <div className="bg-card-muted border border-border rounded p-3 text-sm text-foreground">
  <strong>Practical guidance:</strong>
  <ul className="list-disc list-inside mt-1 space-y-1">
- <li>Read <code>unilateral_exit_window_secs</code> with <code>outlayer vault verify</code> BEFORE depositing.
-              Treat it as &ldquo;this is how much warning I get before
-              the customer can drain.&rdquo;</li>
- <li>The vault&rsquo;s <code>recovery</code> state is observable
-              in real time. A tool that watches <code>vault.get_recovery_state()</code> alerts you the
-              moment a recovery starts, giving you the configured
-              window to react.</li>
+ <li>Deposit into a vault&rsquo;s wallet only as far as you trust
+              the customer, as you would trust a custodian.</li>
+ <li>The exit window and <code>vault.get_recovery_state()</code> are
+              no warning to rely on. A customer that has exited once can
+              delete the vault account and create it again under the same
+              id: it shows as verified and locked again, with no recovery,
+              while the customer already holds its master.</li>
             <li>For high-value deployments, prefer customers whose <code>parent</code> account is a multisig contract &mdash;
               that shifts the trust assumption from &ldquo;customer is
               honest&rdquo; to &ldquo;customer&rsquo;s multisig signers are

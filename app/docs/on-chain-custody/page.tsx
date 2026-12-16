@@ -488,7 +488,7 @@ if (state.status === 'pending_approval') {
         </p>
         <Table head={[<C key="h">kind</C>, 'Fields', 'What it does']} rows={KINDS} />
         <p className="text-foreground mb-4">
-          A <C>call</C> to a NEAR Intents contract, to the keystore DAO contract or to the OutLayer contract, and a call of a method whose name starts with <C>w_execute_</C>, are refused. For a swap and a withdrawal to another
+          A <C>call</C> to a NEAR Intents contract, to the keystore DAO contract or to the OutLayer contract, a call of a method whose name starts with <C>w_execute_</C>, and a call of a vault&apos;s parent-only method (<C>unilateral_initiate_recovery</C>, <C>finalize_recovery</C>, <C>unlocked_add_key</C>, <C>set_exit_window</C>) on any account are refused. For a swap and a withdrawal to another
           chain the state carries <C>quote</C>, what 1Click quoted; the quote waits ten minutes for its input, and an input that arrives
           later is returned by 1Click to the wallet contract.
         </p>

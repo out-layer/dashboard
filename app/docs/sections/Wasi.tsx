@@ -488,8 +488,8 @@ echo '{"message":"test"}' | wasmtime --env SECRET=my-key your-app.wasm`}
  <p className="text-foreground mt-1">Forgot to call <code>io::stdout().flush()?</code> after writing</p>
             </div>
  <div className="bg-destructive/10 border-l-4 border-destructive/50 p-3">
- <strong className="text-destructive-text">Contract request fails with <code>output_storage_unpaid</code></strong>
- <p className="text-foreground mt-1">An output of 1024 bytes or more is stored and paid from the request&apos;s deposit (0.00001 NEAR per byte): attach the estimate from <code>estimate_execution_cost</code> with the largest <code>output_len</code> you expect — what the run does not use is refunded</p>
+ <strong className="text-destructive-text">Callback gets <code>null</code> and the event says <code>output_storage_unpaid</code></strong>
+ <p className="text-foreground mt-1">An output of 1024 bytes or more is stored and paid from the request&apos;s deposit (0.00001 NEAR per byte): an output the deposit cannot hold is not delivered, and the run is still charged. Attach the estimate from <code>estimate_execution_cost</code> with the largest <code>output_len</code> you expect — what the run does not use is refunded</p>
             </div>
           </div>
         </section>

@@ -1101,7 +1101,7 @@ curl -s -X POST -H "Content-Type: application/json" \\
         </p>
 
  <h3 className="text-lg font-semibold mt-4 mb-2">9. Delete wallet (irreversible)</h3>
- <p className="text-foreground mb-2">Delete the on-chain account, send all NEAR to a beneficiary, and revoke all API keys:</p>
+ <p className="text-foreground mb-2">Delete the on-chain account, send all NEAR to a beneficiary, and revoke all API keys. Refused while the wallet&apos;s policy has any limit on <code className="bg-card-muted px-1 rounded">native</code> (or <code className="bg-card-muted px-1 rounded">*</code>): a deletion moves the whole balance, which no limit can measure.</p>
         <SyntaxHighlighter language="bash" style={vscDarkPlus} customStyle={{ borderRadius: '0.5rem', fontSize: '0.875rem' }}>
 {`curl -s -X POST -H "Content-Type: application/json" \\
   -H "Authorization: Bearer $API_KEY" \\

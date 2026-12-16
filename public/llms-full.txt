@@ -625,7 +625,9 @@ in that file in plain text.
 
 `--wallet-key` logs in as a custody wallet: the account and public key come from the
 wallet, the `wk_` key is stored in `credentials.json`, and contract calls are signed
-through the wallet API. `vault` commands refuse a wallet-key login.
+through the wallet API. `vault` commands refuse a wallet-key login. `keys topup` under
+a wallet-key login asks the wallet API for the top-up rather than sending a call: a
+deposit into OutLayer as a call is refused under a policy that sets `rules.execution_deposits`.
 
 ```bash
 outlayer whoami             # Account, network, contract, public key, auth type
@@ -823,7 +825,7 @@ Payment keys pay for HTTPS API calls.
 | `outlayer keys show <nonce>` | Print a key this machine created |
 | `outlayer keys list` | List keys with balances |
 | `outlayer keys balance <nonce>` | Balance, spent, reserved, initial |
-| `outlayer keys topup <nonce> --usd <amount>` | Top up with the stablecoin (any network) |
+| `outlayer keys topup <nonce> --usd <amount>` | Top up with the stablecoin (any network). Under a wallet-key login the agent's wallet pays it through `POST /wallet/v1/payment-key/top-up`, onto its own key and held to its policy's `rules.execution_deposits` |
 | `outlayer keys close <nonce>` | Stop the key and start its refund: no new calls, a 24 h settlement wait, then `keys claim`. Not while a NEAR top-up of the key is in progress: the swapped stablecoin would go back to the swap account |
 | `outlayer keys claim <nonce>` | Claim a closed key's refund: the unspent stablecoin deposited on chain after the ledger's release comes back to the owner, the key is deleted and its storage deposit refunded |
 | `outlayer keys delete <nonce>` | Delete key: the storage deposit is refunded, the remaining balance is forfeited (use `keys close` to get it back) |
@@ -6769,6 +6771,9 @@ contract; `ft_on_transfer` refuses any other token. `msg` is one of:
   `attached_usd` (at least 10000 = $0.01; less refuses the whole transfer).
 - `{"action": "top_up_payment_key", "nonce": N, "owner": "<optional>"}` — tops
   up a payment key (at least 10000 = $0.01; `owner` defaults to the sender).
+  A custody wallet funds its own keys through `POST /wallet/v1/payment-key/top-up`;
+  while its policy sets `rules.execution_deposits`, a call that names this
+  contract as `receiver_id` is refused, `deposit_balance` included.
   The worker re-encrypts the key's balance and resumes; a failure or a timeout
   returns the tokens. A top-up that cannot land — no such key, a closing key,
   a failure, a timeout — goes back to its SENDER, whoever that is: that is
@@ -9455,6 +9460,7 @@ refused, asking or not:
 | `limit_order` (the recipient) | refused |
 | `intents_storage_deposit` (the token contract) | refused |
 | `confidential` (the recipient) | refused |
+| `execution_deposit` (the OutLayer contract, for the wallet's own payment key) | refused |
 
 A payment that asks is held to everything else first — its type, its token,
 the limits — and neither rule raises a limit.
@@ -9469,6 +9475,28 @@ chain, and the same string elsewhere is another holder — and so is a call or
 any other kind aimed at it: a NEP-141 token sent back from the wallet's NEAR
 account is an `ft_transfer` call. An entry does not list an address: the policy
 is refused when stored if it names an address the address list refuses.
+
+`rules.execution_deposits` caps what the wallet puts on its own payment keys
+to pay for calls (`POST /wallet/v1/create-payment-key`, `POST
+/wallet/v1/payment-key/top-up`): per transaction, hour, day and month, per
+token (`native`, `nep141:<stablecoin>`, `*`), counted apart from `limits`,
+which neither count nor cap a deposit. Absent, a deposit is not capped. The
+deposit is its own kind, `execution_deposit`, which a kinds list naming `call`
+permits too; the keystore builds it, so it lands on the wallet's own key.
+The address list judges it as a payment to the OutLayer contract.
+`allowed_tokens` applies to the token it moves, it counts toward
+`rate_limit.max_per_hour`, and one the approvers would have to sign is refused
+(exempt it with `approval.excluded_types: ["execution_deposit"]`). While the
+cap is set, a call that may pay into the OutLayer contract is refused: one whose
+arguments name it as `receiver_id`, named or positional (`ft_transfer_call`,
+`deposit_balance` for `attached_usd` among them, an intents `ft_withdraw`), or
+the contract's `top_up_payment_key*` methods; the refusal says the owner removes
+the cap to allow such a call. Without the cap such a call is judged like any
+other. A call is measured by the NEAR it attaches: a token moved by
+`ft_transfer` inside one is not held to the token's limits, so an owner who caps
+a token restricts `call` by kind or by address. The same holds for the cap on
+deposits: it is a ceiling only while calls to the token contract are closed,
+or the agent sends the token to an account of its own and deposits from there.
 
 The coordinator records every payment under its recipient as well as in the
 total of the policy that judged it, whatever the rules say (a wallet contract's
@@ -10603,7 +10631,10 @@ releases nothing of the wallet contract, and the other way round.
   and a freeze does not undo it. The owner looks at what the account has
   granted before funding it. Four things no policy opens: a call to a NEAR
   Intents contract, to the keystore DAO, to the OutLayer contract, and to a
-  vault's parent-only method.
+  vault's parent-only method. While the wallet contract's policy sets
+  `rules.execution_deposits`, a call naming the OutLayer contract as
+  `receiver_id` (such as `ft_transfer_call`) is refused too. A payment key is
+  funded from the working account, under the agent's `rules.execution_deposits`.
 - **Each policy counts its own.** A policy's limits per transaction, hour,
   day and month count its own counters: an operation of the wallet contract,
   a move to the working account included, counts in the wallet contract's;

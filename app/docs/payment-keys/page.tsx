@@ -266,6 +266,13 @@ near call usdt.tether-token.near ft_transfer_call '{
 }' --accountId alice.near --depositYocto 1`}
         </SyntaxHighlighter>
 
+ <p className="text-foreground mb-4">
+          An agent&apos;s custody wallet tops up its own keys with <code>POST /wallet/v1/payment-key/top-up</code>{' '}
+          (<code>{'{"nonce": 1, "amount_usdc": "5.00"}'}</code>), held to its policy&apos;s{' '}
+          <code>rules.execution_deposits</code>. While that cap is set, the transfer above, sent from a custody wallet as a
+          contract call, is refused, a deposit for <code>attached_usd</code> included.
+        </p>
+
  <AnchorHeading id="balance-protection" level={3}>Balance Protection</AnchorHeading>
 
  <p className="text-foreground mb-4">

@@ -93,6 +93,11 @@ export interface PolicyForm {
    *  limits, the hourly count or the approvals: `rules.recipients`, each
    *  `exempt`. A withdrawal to another chain and a contract call are counted. */
   exempt_addresses: string;
+  /** What the agent may put on its own payment keys to pay for calls
+   *  (`rules.execution_deposits`): one row per token, `native` included, in
+   *  minimal units. Apart from the limits above, which never count it. No row:
+   *  no cap. */
+  execution_deposit_limits: TokenLimitRow[];
 }
 
 /**
@@ -112,6 +117,35 @@ export interface TokenLimitRow {
 
 export const LIMIT_WINDOWS = ['per_transaction', 'hourly', 'daily', 'monthly'] as const;
 export type LimitWindow = (typeof LIMIT_WINDOWS)[number];
+
+/** Token rows as the policy stores them: window → token → amount, empty windows left out. */
+export function tokenRowsToWindows(rows: TokenLimitRow[]): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  for (const w of LIMIT_WINDOWS) {
+    const byToken: Record<string, string> = {};
+    for (const row of rows) {
+      const token = row.token.trim();
+      if (token && row[w]) byToken[token] = row[w];
+    }
+    if (Object.keys(byToken).length > 0) out[w] = byToken;
+  }
+  return out;
+}
+
+/** The stored windows as one row per token any window names. */
+export function windowsToTokenRows(windows: Partial<Record<string, Record<string, unknown>>>): TokenLimitRow[] {
+  const tokens: string[] = [];
+  for (const w of LIMIT_WINDOWS) {
+    for (const token of Object.keys(windows[w] || {})) if (!tokens.includes(token)) tokens.push(token);
+  }
+  return tokens.map((token) => ({
+    token,
+    per_transaction: String(windows.per_transaction?.[token] ?? ''),
+    hourly: String(windows.hourly?.[token] ?? ''),
+    daily: String(windows.daily?.[token] ?? ''),
+    monthly: String(windows.monthly?.[token] ?? ''),
+  }));
+}
 
 /** The policy key native NEAR is limited under. */
 export const NATIVE_TOKEN_KEY = 'native';
@@ -161,6 +195,7 @@ export const DEFAULT_POLICY: PolicyForm = {
   intents_call_enabled: false,
   refund_addresses: [],
   exempt_addresses: '',
+  execution_deposit_limits: [],
 };
 
 // ============================================================================
@@ -409,7 +444,7 @@ export function timeRestrictionProblems(form: Pick<PolicyForm, 'allowed_hours_st
  * they can. A cap the keystore cannot read refuses every operation of the
  * wallet, so it is caught where it is typed.
  */
-export function tokenLimitsProblems(rows: TokenLimitRow[]): string[] {
+export function tokenLimitsProblems(rows: TokenLimitRow[], nativeRow = false): string[] {
   const problems: string[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
@@ -418,7 +453,7 @@ export function tokenLimitsProblems(rows: TokenLimitRow[]): string[] {
       if (LIMIT_WINDOWS.some((w) => row[w].trim())) problems.push('A limit row names no token.');
       continue;
     }
-    if (token === NATIVE_TOKEN_KEY) problems.push('Native NEAR is limited in its own fields, not in a token row.');
+    if (token === NATIVE_TOKEN_KEY && !nativeRow) problems.push('Native NEAR is limited in its own fields, not in a token row.');
     if (seen.has(token)) problems.push(`Token '${token}' has two limit rows.`);
     seen.add(token);
     for (const w of LIMIT_WINDOWS) {
@@ -517,7 +552,7 @@ function withUnknownKeys(built: Record<string, unknown>, stored: unknown, known:
   return out;
 }
 
-const FORM_RULE_KEYS = ['limits', 'addresses', 'transaction_types', 'allowed_tokens', 'time_restrictions', 'rate_limit', 'recipients'] as const;
+const FORM_RULE_KEYS = ['limits', 'addresses', 'transaction_types', 'allowed_tokens', 'time_restrictions', 'rate_limit', 'recipients', 'execution_deposits'] as const;
 const FORM_CAPABILITIES = [
   'raw_sign', 'confidential', 'payment_check', 'swap', 'cross_chain_withdraw', 'limit_order',
   'sign_message', 'evm_sign', 'solana_sign', 'intents_call',
@@ -628,6 +663,9 @@ export function buildPolicyRules(
     if (Object.keys(byToken).length > 0) limits[w] = byToken;
   }
   if (Object.keys(limits).length > 0) rules.limits = limits;
+
+  const deposits = tokenRowsToWindows(form.execution_deposit_limits);
+  if (Object.keys(deposits).length > 0) rules.execution_deposits = deposits;
 
   // The MODE is the switch; the list is data. These used to be one condition
   // (`mode !== 'none' && addresses.trim()`), which made an empty box mean "off"
@@ -1001,6 +1039,8 @@ export function policyFormProblem(form: PolicyForm, approval: boolean): string |
   }
   const limitProblems = tokenLimitsProblems(form.token_limits);
   if (limitProblems.length > 0) return limitProblems.join(' ');
+  const depositProblems = tokenLimitsProblems(form.execution_deposit_limits, true);
+  if (depositProblems.length > 0) return depositProblems.join(' ');
   const exemptProblemList = exemptProblems(form);
   if (exemptProblemList.length > 0) return exemptProblemList.join(' ');
   const timeProblems = timeRestrictionProblems(form);
@@ -1098,6 +1138,7 @@ export function parsePolicyResponse(
     daily: String(limits.daily?.[token] ?? ''),
     monthly: String(limits.monthly?.[token] ?? ''),
   }));
+  const executionDepositLimits = windowsToTokenRows(rules.execution_deposits || {});
 
   // A capability switch reads as on only when the operation would in fact be
   // permitted: the capability allowed AND, under a type rule, its type listed.
@@ -1137,6 +1178,7 @@ export function parsePolicyResponse(
     hourly_limit: yoctoToNear(limits.hourly?.native || ''),
     monthly_limit: yoctoToNear(limits.monthly?.native || ''),
     token_limits: tokenLimits,
+    execution_deposit_limits: executionDepositLimits,
     // THREE states, and collapsing any two of them changes a wallet on save:
     //
     //   no `addresses` section     → no filtering. The engine's
@@ -1329,6 +1371,7 @@ function protectedStart(params: { addresses: Array<string | null | undefined>; u
     only_limited_tokens: true,
     token_limits: usdc && usdcDaily ? [{ token: usdc.key, per_transaction: '', hourly: '', daily: usdcDaily, monthly: '' }] : [],
     exempt_addresses: params.exempt,
+    execution_deposit_limits: [],
   };
 }
 
@@ -1488,6 +1531,21 @@ export function summarizePolicy(
   for (const [on, yes, no] of switchable) {
     if (on) can.push(yes);
     else if (no) cannot.push(no);
+  }
+  if (typeOn('call') || typeOn('execution_deposit')) {
+    const capped = form.execution_deposit_limits.some((r) => LIMIT_WINDOWS.some((w) => r[w]));
+    can.push(capped ? 'Top up its own payment keys, within the caps under Money for calls.' : 'Top up its own payment keys, with no cap.');
+    if (capped) {
+      cautions.push(
+        'With Money for calls capped, a contract call that pays the OutLayer contract is refused, a deposit for attached_usd (deposit_balance) included. The cap holds only while the agent cannot move the token another way: with contract calls allowed and the token contract not kept off the address list, it can send the token to an account of its own and deposit from there.',
+      );
+    }
+    if (form.address_mode === 'whitelist') {
+      cautions.push('A top-up goes to the OutLayer contract: under the address whitelist it is refused unless that contract is on the list.');
+    }
+    if (form.address_mode === 'blacklist' && list.some((a) => /^outlayer\.(near|testnet)$/.test(a))) {
+      cautions.push('The blacklist names the OutLayer contract: every top-up of a payment key is refused.');
+    }
   }
 
   if (form.payment_check_enabled && form.address_mode === 'whitelist') {

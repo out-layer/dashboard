@@ -460,6 +460,11 @@ export default function AgentCustodyPage() {
  <td className="px-4 py-2 font-mono text-xs">the agent&apos;s wallet contract</td>
               </tr>
  <tr className="border-b">
+ <td className="px-4 py-2 font-semibold">Money for calls</td>
+ <td className="px-4 py-2"><code className="bg-card-muted px-1 rounded">rules.execution_deposits</code>: what the agent may put on its own payment keys (<code className="bg-card-muted px-1 rounded">create-payment-key</code>, <code className="bg-card-muted px-1 rounded">payment-key/top-up</code>), per transaction, hour, day and month, per token, apart from the limits, which neither count nor cap it. Absent, not capped. While it is set, a contract call that pays into OutLayer is refused, a deposit for <code className="bg-card-muted px-1 rounded">attached_usd</code> included</td>
+ <td className="px-4 py-2 font-mono text-xs">$20 a day</td>
+              </tr>
+ <tr className="border-b">
  <td className="px-4 py-2 font-semibold">Address blacklist</td>
  <td className="px-4 py-2">Block transfers to specific addresses</td>
  <td className="px-4 py-2 font-mono text-xs">scammer.near</td>

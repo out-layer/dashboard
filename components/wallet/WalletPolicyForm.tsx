@@ -339,6 +339,21 @@ export function WalletPolicyForm({
               </span>
             </span>
           </label>
+          <div className="mt-4 rounded-lg border border-border p-3">
+            <p className="text-sm font-medium text-foreground">Money for calls</p>
+            <p className="mb-2 text-xs text-muted-foreground">
+              What the agent may put on its own payment keys to pay for calls, apart from the limits above: a top-up is
+              not counted in them and they do not cap it. Without a row it is not capped. With a cap set, a contract
+              call that pays the OutLayer contract is refused, a deposit for attached_usd included. Under
+              &quot;Only NEAR and the tokens above may move&quot;, a token without a row above cannot be deposited either.
+              A top-up goes to the OutLayer contract: under an address whitelist, list that contract.
+            </p>
+            <TokenLimitsSection
+              rows={policyForm.execution_deposit_limits}
+              onChange={(execution_deposit_limits) => update({ execution_deposit_limits })}
+              tokens={[{ key: 'native', symbol: 'NEAR', chain: 'near', decimals: 24 }, ...(tokens ?? [])]}
+            />
+          </div>
         </Section>
 
         <Section

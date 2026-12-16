@@ -390,6 +390,7 @@ function AgentPolicy({
       setStored(false);
       setPolicyUnread(null);
       setChainBlock(null);
+      setDeletedPolicyVersion(null);
       try {
         const headers = credentialHeaders(credential);
         const tokensResp = await fetch(`${coordinatorUrl}/wallet/v1/tokens`, { headers }).catch(() => null);
@@ -468,12 +469,13 @@ function AgentPolicy({
         if (onChain.status === 'blocked') {
           setExistingPolicy(null);
         } else if (onChain.status === 'none') {
-          // A version above zero with no policy: one was stored and deleted.
+          // A version above zero with no policy: one was stored and deleted. A warning only:
+          // a failed read shows none and leaves the page usable.
           const version = await viewMethod({
             contractId,
             method: 'get_wallet_policy_version',
             args: { wallet_pubkey: `ed25519:${info.address}` },
-          });
+          }).catch(() => null);
           if (cancelled) return;
           setDeletedPolicyVersion(typeof version === 'number' && version > 0 ? version : null);
           setExistingPolicy(false);
@@ -676,6 +678,7 @@ function AgentPolicy({
         saveWalletKey(write.write.walletPubkey, (nextBrowserKey ?? apiKey) as string);
       }
       setExistingPolicy(true);
+      setDeletedPolicyVersion(null);
       setStored(true);
       window.scrollTo({ top: 0 });
     } finally {

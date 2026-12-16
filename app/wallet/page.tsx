@@ -230,6 +230,8 @@ function AgentPolicy({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [sponsorNote, setSponsorNote] = useState<{ ok: boolean; text: string } | null>(null);
+  /** The policy version of a wallet that holds no policy now but held one before; `null` otherwise. */
+  const [deletedPolicyVersion, setDeletedPolicyVersion] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [existingPolicy, setExistingPolicy] = useState<boolean | null>(null);
   /** Why the policy on chain is not shown: its plaintext could not be read, or did not verify. */
@@ -466,6 +468,14 @@ function AgentPolicy({
         if (onChain.status === 'blocked') {
           setExistingPolicy(null);
         } else if (onChain.status === 'none') {
+          // A version above zero with no policy: one was stored and deleted.
+          const version = await viewMethod({
+            contractId,
+            method: 'get_wallet_policy_version',
+            args: { wallet_pubkey: `ed25519:${info.address}` },
+          });
+          if (cancelled) return;
+          setDeletedPolicyVersion(typeof version === 'number' && version > 0 ? version : null);
           setExistingPolicy(false);
           setPolicyForm(applyRequested(startingForm('protected', info.address, catalog)));
         } else {
@@ -941,6 +951,17 @@ function AgentPolicy({
         </div>
       )}
       <SponsorNote note={sponsorNote} />
+      {deletedPolicyVersion !== null && (
+        <div className="mb-4 rounded-md border border-destructive/50 bg-destructive/10 p-3">
+          <p className="text-sm text-destructive-text">
+            This wallet holds no policy now, but a policy was stored for it and deleted (policy version{' '}
+            {deletedPolicyVersion}). While it stood, whoever stored it could let the agent call the NEAR Intents
+            contract, and a key added to the wallet&apos;s NEAR Intents account that way keeps working under any policy
+            you store now, a freeze included. If you did not store and delete that policy yourself, do not fund this
+            wallet: create a new one.
+          </p>
+        </div>
+      )}
 
       <InertCapabilities
         capabilities={inertCapabilities}

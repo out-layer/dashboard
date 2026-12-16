@@ -6561,11 +6561,13 @@ An output of 1024 bytes or more is stored in the contract until the request
 settles, and every byte of it is paid: it must fit in what the payment has
 left above the run's cost and the input's deposit. Its size is known only when
 the run ends, so this is checked then. An output that does not fit is not
-stored, and the request fails with an error starting `output_storage_unpaid:`
-that names the bytes and the deposit they need; the run's cost is charged and
-the rest refunded. A stored output is at most 1.5 MiB
-(`MAX_STORED_OUTPUT_BYTES`); a larger one fails the request with an error
-starting `output_too_large:`. Keep `input_data` and the output together under
+stored: the callback returns `null`, and the `execution_completed` event
+carries an error starting `output_storage_unpaid:` that names the bytes and the
+deposit they need. The run itself stands — a successful run settles as a
+success, so its cost and a priced operation's price are charged — and the rest
+is refunded. A stored output is at most 1.5 MiB (`MAX_STORED_OUTPUT_BYTES`); a
+larger one is refused the same way, with an error starting
+`output_too_large:`. Keep `input_data` and the output together under
 about 2 MB: the worker delivers a stored output in one transaction, and above
 that its gas does not cover writing it, so the request ends at its timeout.
 A caller whose guest may answer 1 KB or more attaches more
@@ -6594,7 +6596,8 @@ formula on what the worker reports it used, capped the same way; a failure
 before the guest ran reports little or nothing and costs about the base fee. A
 run the chain's yield window (200 blocks) outlived pays the base fee. The
 storage part of a large input always comes back. The stablecoin comes back
-whole when the run fails or times out; on a success the price goes to the
+whole when the run fails or times out; on a success — an output refused for its
+size included — the price goes to the
 project (split with the author for a priced project), less the guest's own
 refund, and any change returns to the caller.
 
@@ -9379,6 +9382,16 @@ Two facts about the policy matter more than any other on this page:
   create rules. Until a policy is stored, whoever holds the API key can
   move the balance within the limits of the primitives enabled by
   default. Storing a policy is the act that creates the constraint.
+- **On a wallet with no policy, the agent can store one itself.** The API
+  key signs a first policy for any account it names, and that account
+  becomes the controller. Such a policy can open what the default keeps
+  closed, a call to the NEAR Intents contract included; a key added to the
+  wallet's NEAR Intents account while it stands keeps working after the
+  policy is deleted, under any policy stored later and a freeze. A deleted
+  policy leaves its version on the contract (`get_wallet_policy_version`),
+  and OutLayer's wallet page warns when a wallet with no policy has a
+  version above zero. An owner who did not store and delete that policy
+  does not fund the wallet.
 
 The controller can also freeze the wallet by sending one transaction
 directly to the contract. That path does not involve our API at all, so a
@@ -9417,7 +9430,13 @@ wallet already spent in that window plus this amount stays at most the entry,
 and waits past it. A token other than NEAR is covered only when it leaves the
 intents balance: sent from the wallet's NEAR account it is a contract call,
 which always waits. NEAR on the account is `native` and NEAR inside intents is
-`nep141:wrap.near`; each needs its own entry, in the limits as well. It reads the spend counters the daily limit reads, so it has
+`nep141:wrap.near`; each needs its own entry, in the limits as well. A
+withdrawal of NEAR leaves the intents balance, so it is `nep141:wrap.near` —
+in the token list, the limits, the counters and `auto_up_to` — whether it is
+delivered as native NEAR or as wNEAR; a token list that names only `native`
+does not admit it. A `delete` carries no
+amount and hands the account's whole NEAR balance to its beneficiary, so under
+any limit on `native` (or on `*`) it is refused. It reads the spend counters the daily limit reads, so it has
 that limit's standing (see [Limits we state plainly](#11-limits-we-state-plainly)),
 and when the counters cannot be read the operation waits.
 `rules.addresses.unlisted: "ask"` makes a payment to an address off the
@@ -10359,8 +10378,11 @@ token's own for a token. A token is its id inside NEAR Intents
 | `cross_chain_withdraw` | `to`, `amount`, `token`, `chain` | `mt_transfer` of the input to the deposit address of a 1Click quote whose recipient is `to` on `chain` and whose refund address is the wallet contract |
 
 - A `call` to a NEAR Intents contract, to the keystore DAO contract or to the
-  OutLayer contract, and a call of a method whose name starts with
-  `w_execute_`, are refused. A wallet contract sends no request to itself.
+  OutLayer contract, a call of a method whose name starts with `w_execute_`,
+  and a call of a vault's parent-only method (`unilateral_initiate_recovery`,
+  `finalize_recovery`, `unlocked_add_key`, `set_exit_window`) on any account
+  are refused. A wallet contract sends no request to itself and never acts as
+  a vault's parent.
 - NEAR Intents is on mainnet only: `intents_transfer`, `withdraw`, `swap` and
   `cross_chain_withdraw` are refused on testnet.
 - The result of a swap arrives in the wallet contract's balance inside NEAR
@@ -10579,8 +10601,9 @@ releases nothing of the wallet contract, and the other way round.
   what the agent set up on another contract before (an approval of a token or
   an NFT to someone, a role, a delegate) is that contract's record and stays,
   and a freeze does not undo it. The owner looks at what the account has
-  granted before funding it. Three things no policy opens: a call to a NEAR
-  Intents contract, to the keystore DAO, and to the OutLayer contract.
+  granted before funding it. Four things no policy opens: a call to a NEAR
+  Intents contract, to the keystore DAO, to the OutLayer contract, and to a
+  vault's parent-only method.
 - **Each policy counts its own.** A policy's limits per transaction, hour,
   day and month count its own counters: an operation of the wallet contract,
   a move to the working account included, counts in the wallet contract's;
@@ -11608,6 +11631,11 @@ you would trust a custodian.
   serves it with the master the parent already holds.
 - A `parent` controlled by a multisig or a contract shifts the trust
   from "the customer" to "the customer's signers".
+- An OutLayer wallet contract installed on the parent account does not act
+  as the parent: it never calls `unilateral_initiate_recovery`,
+  `finalize_recovery`, `unlocked_add_key` or `set_exit_window`, on any
+  account, whatever its policy says. Those calls are the parent's own,
+  signed with its own key.
 
 ### A vault wallet is bound only to the parent
 
@@ -12913,7 +12941,7 @@ registered key.
 | Unapproved code registers a key | the contract checks the quote and all five measurements | the DAO decides which measurements are approved |
 | Attacker holds a worker token | cannot sign a challenge without a registered key | with enforcement off (`REQUIRE_TEE_SESSION=false`, keystore `TEE_MODE=none`) the token alone is enough |
 | Replayed challenge | one use, 60 s lifetime | — |
-| Compromised coordinator forges a keystore session | the keystore checks the key on chain itself | the coordinator is trusted for custody in other ways (API keys, policies) |
+| Compromised coordinator gets a keystore session | the keystore checks the key on chain itself, so a session is only ever for a registered worker key | not prevented: a worker signs the same session message for the coordinator and for the keystore, naming neither, so a coordinator holding a keystore worker token can pass a keystore challenge to a worker as its own and present the signature to the keystore within the 60 s; the coordinator is trusted for custody in other ways (API keys, policies) |
 | Leaked worker key | owner calls `remove_worker_keys`; no new session and no on-chain result with it after that | sessions already open last until the next check, up to 5 minutes (see Stage 2) |
 | Keys of retired workers | `scripts/revoke_old_worker_keys.sh` removes every registered worker key the coordinator does not list as a worker's | a key file that survives elsewhere stays valid until removed |
 | Full-access key on the operator account | the account holds none; the coordinator and keystore refuse a session to one | the main contract would accept results signed with it |

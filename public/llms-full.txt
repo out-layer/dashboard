@@ -426,7 +426,7 @@ secret issued by the NEAR MPC network. All endpoints except `/register`,
 | POST/GET | `/wallet/v1/limit-orders` | Create / list limit orders (via 1Click); `/{id}`, `/{id}/cancel`, `/cancel-all` |
 | POST | `/wallet/v1/create-payment-key` | A key with money on it — no call limit (USDC or NEAR deposit). The answer comes once the deposit's transaction is sent (`top_up_tx`); the key can spend the deposit once that top-up is final on chain and credited, usually within 15 s. Until then a call answers `402` with `available=0`: poll `GET /payment-keys/balance` |
 | GET | `/wallet/v1/subscription/purchase-info` | What a subscription costs and where the money has to land first |
-| GET/POST | `/wallet/v1/agent-secret/pubkey` · `/agent-secret` · `/agent-secret/prepare` · `/agent-secret/delete/prepare` | A secret an owner leaves for the agent, read by a connector the agent calls with `x-use-owner-secret: true`: the key to encrypt it to; store it, paid by the wallet; or the keystore-signed call to store or remove it, for the person who sends and pays |
+| GET/POST | `/wallet/v1/agent-secret/pubkey` · `/agent-secret` · `/agent-secret/prepare` · `/agent-secret/delete/prepare` | A secret an owner leaves for the agent, read by a connector the agent calls with `x-use-owner-secret: true`: the key to encrypt it to; store it, paid by the wallet; or the keystore-signed call to store or remove it, for the `payer` who sends it and pays. The deposit a secret holds is the agent's: a delete returns it to the agent's account, whoever sends it, and a smaller store over a larger one returns the difference there; the payer gets back only what it attached above what the call needed |
 | GET/PUT/DELETE/POST | `/wallet/v1/binding` · `/binding/setup` · `/binding/balance` · `/binding/transfer` | Agent Connect: bind the wallet to an account it acts as, and that account's balance and transfers — [Binding API](https://app.outlayer.ai/docs/binding-api) |
 | GET | `/wallet/v1/policy` | One of the wallet's policies, `?of=agent` (absent) or `?of=wallet_contract`: the answer names it (`policy_of`), the key it is stored under (`wallet_pubkey`) and that policy's own usage. `of=wallet_contract` for a wallet with no wallet contract is `400 bad_request`. Also under the owner's session (`Bearer os_…`) with `X-Wallet-Id`, as `encrypt-policy`, `sign-policy`, `open-policy` and the status of a policy write are |
 | GET | `/wallet/v1/owner/wallets` | The wallets the signed-in owner holds (owner's session), with their wallet contracts and generations; for a wallet with a wallet contract, the key its policy is stored under (`contract_policy_pubkey`: null for a wallet with no wallet contract, or when it could not be read this time — ask again) and whether OutLayer holds that policy (`contract_policy`: null for a wallet with no wallet contract) |
@@ -736,7 +736,7 @@ Encrypted client-side, decrypted only inside the TEE.
 | `outlayer secrets list` | List stored secrets (metadata only) |
 | `outlayer secrets delete` | Delete secrets for a profile |
 | `outlayer secrets set-for-agent '{"KEY":"val"}' --project <owner>/<name>` | Leave a secret for a custody agent to use with one connector |
-| `outlayer secrets delete-for-agent --project <owner>/<name>` | Remove it and take the storage deposit back |
+| `outlayer secrets delete-for-agent --project <owner>/<name>` | Remove it: your account sends the delete and pays the gas; the storage deposit returns to the agent's account |
 
 ```bash
 # Set secrets (JSON object, overwrites existing)
@@ -813,6 +813,10 @@ seals the value to the agent's key and stores it under the agent's account. Scop
 `--project <owner>/<name>` or `--wasm-hash <sha256>`. The logged-in account pays the
 storage deposit unless `--agent-pays` is given (the agent's wallet then needs ~0.11 NEAR);
 `--vault-id` refuses unless the secret lands under that vault.
+
+`delete-for-agent` removes it, with the same wallet key and scope. Your logged-in account
+sends the delete and pays its gas; the storage deposit returns to the agent's account,
+whoever paid it at the store.
 
 ### Payment Keys
 
@@ -1489,8 +1493,12 @@ and the worker:
 A run that hits its time limit fails, and so does a run in which two HTTP
 requests each exceed their per-request timeout — 30 seconds, or the
 `timeout_secs` the host's entry in the manifest's `network` list names
-(`CONNECTOR_MANIFEST.md`), never past the run's end; either is charged for
-the instructions and time it consumed.
+(`CONNECTOR_MANIFEST.md`), never past the run's end; either is charged as a
+penalty, the whole `max_instructions`, whatever it consumed. A run that traps
+or exits non-zero is charged the instructions it consumed. The run starts at
+instantiation: a core module's start function is
+metered, timed and charged like `main`, so a trap or a wait in it is billed
+the same way. Only a binary that does not load or link is charged nothing.
 
 ## WASI Preview 1 vs Preview 2
 
@@ -1913,7 +1921,7 @@ it; a P1 module gets none of them. Each published version is a frozen ABI
 
 | Interface | What it gives | Condition |
 |---|---|---|
-| `near:rpc/api@0.1.0` | NEAR RPC: views, blocks, transactions — a transaction is signed with a key the module supplies, never the worker's | the worker's RPC proxy is on (`NEAR_RPC_PROXY_AVAILABLE=1`); at most `NEAR_RPC_PROXY_MAX_CALLS` calls per run (default 100) |
+| `near:rpc/api@0.1.0` | NEAR RPC: views, blocks, transactions — a transaction is signed with a key the module supplies, never the worker's | the worker's RPC proxy is on (`NEAR_RPC_PROXY_AVAILABLE=1`); at most `NEAR_RPC_PROXY_MAX_CALLS` calls per run (default 100); an RPC answer over 64 MiB comes back as an error |
 | `near:storage/api@0.2.0` (and `@0.1.0` for older builds) | persistent storage — the `outlayer` crate's `storage` module | a run through a project; otherwise refused before it starts |
 | `near:payment/api@0.1.0` | `refund-usd`: give part of `ATTACHED_USD` back | — |
 | `near:vrf/api@0.1.0` | verifiable randomness — `outlayer::vrf` | the worker has a keystore; otherwise refused before it starts |
@@ -1925,11 +1933,38 @@ it; a P1 module gets none of them. Each published version is a frozen ABI
 Outbound HTTP (`wasi:http`) is open to public addresses only: loopback,
 private, link-local and other internal ranges are refused. A manifest's
 `capabilities.network` turns it into an exact-host allowlist, mandatory for a
-connector. A run holds at most 16 connections open at once; a request past
-that waits for one to end, within its own timeout. A response head (status
-line and headers) larger than 64 KiB is refused with
+connector. A run holds at most 16 connections open at once, the lookups of
+their host names among them; a request past that waits for one to end, within
+its own timeout, and the name's lookup runs within that timeout too. A
+response head (status line and headers) larger than 64 KiB is refused with
 `HTTP-response-header-section-size`, and the heads of a run's responses
 together count against its memory limit.
+
+A `fields` resource the module builds holds request or response headers or
+trailers, and at most 64 KiB of them as the host counts: each name's bytes
+plus 32 bytes once per distinct name, and each value's bytes plus 40 bytes
+for every value. A `from-list`, `set` or `append` that would take it past
+traps the run. A `from-list` of more than 24,576 distinct names is past what
+the host's header map can build at all, and ends the run as a failure before
+the count is reached. The count is not the memory the host spends: a resource
+at the limit made of headers of a few bytes takes about 170 KiB of the
+worker's heap.
+
+A request body takes up to 1 MiB a write while the run's bodies not yet sent
+or still sending, counted at about 19.4 MiB each, fit its memory limit; a
+body made past that takes 4 KiB a write. A body's count is held until its
+connection ends: its response read to the end or dropped. Before
+`outgoing-handler.handle` a body holds 17 writes — up to 17 MiB, or 68 KiB
+past the limit — and a write past them waits for `handle`. A
+`blocking-write-and-flush` (or `blocking-flush`) returns only once a write
+fits again, so 16 flushed writes go in before `handle` and the 17th waits. A
+client whose write waits for room before it calls `handle` blocks until the
+run's execution timeout and is charged the timeout penalty: the whole
+instruction limit. Write a larger body after `handle`, or keep what is
+written before it within 16 flushed writes; wasi-http-client's single write
+of up to 4096 bytes always fits. A run holds at most 1,000 resources
+(requests, bodies, streams, fields, pollables) at once; a call that would
+make one more traps. A host name longer than 253 bytes is refused.
 
 ## Important Requirements
 
@@ -5125,8 +5160,11 @@ fail-closed direction, and `build.sh` in `connector-probe` fails the build when
 the section is missing so you find out at your desk.
 
 Every outbound attempt is reported to the coordinator with whether the allowlist
-permitted it. The coordinator stores that trail and decides nothing — the
-allowlist is enforced inside the worker, where the keys are.
+permitted it: one record per host and decision, with the number of requests it
+stands for, up to 1000 records a run; requests to hosts past those are counted,
+not named. A host longer than 253 bytes is refused whatever the allowlist says.
+The coordinator stores that trail and decides nothing — the allowlist is
+enforced inside the worker, where the keys are.
 
 **Each request has 30 seconds, or the time its host's entry names, and two
 that run out end the run.** A request that exceeds its timeout fails; the
@@ -5137,8 +5175,8 @@ own time in the manifest, `{"host": "cloud-api.near.ai", "timeout_secs":
 120}`, up to 180 s and never past the end of the run; that time is declared
 in the attested code, not chosen per call. The call must ask for a run long
 enough to hold it: `resource_limits.max_execution_seconds`, which is 60 when
-the call names none, so a 120 s entry on such a call is cut to what is left
-of those 60. Waiting is paid like any other second. Poll a slow
+the call names none and never less on a call to a connector, so a 120 s entry
+on such a call is cut to what is left of those 60. Waiting is paid like any other second. Poll a slow
 venue with short requests and your own backoff, not with one long call. The
 execution limit itself is the coordinator's per call; a bridge that needs
 minutes takes a step per call and keeps its checkpoint in project storage.
@@ -5171,8 +5209,13 @@ that releases itself when dropped unkept — copy that.
 
 **Report an error by answering, not by exiting.** A run that ends with a
 non-zero exit code or a trap is a failed run: its output is discarded, the
-caller sees a bare trap message, and the operation fee is refunded. An
-operation that could not do what was asked answers `ok: false` with a reason
+caller sees a bare trap message, and the operation fee is refunded. A caller
+cannot bring that about by asking for a small run: a call to a connector runs
+with at least the instructions, seconds and compute limit a call naming no
+limits gets. The compute it reserves from the payment key is floored the same
+way, at the default compute limit, so a key whose `max_per_call` is below that
+floor plus the operation fee is refused on every connector call
+(`max_per_call_exceeded`). An operation that could not do what was asked answers `ok: false` with a reason
 and exits 0 — the caller gets the reason, and the operation is paid for,
 because it ran.
 
@@ -5405,7 +5448,7 @@ From the guest it is four host functions in `outlayer:wallet/api`:
 | function | what it does |
 |---|---|
 | `get-sub-key-address(chain, label)` | the sub-key's `0x` address (empty label = `default`) |
-| `evm-sign-typed-data(chain, typed_data_json, label)` | EIP-712 v4 signature |
+| `evm-sign-typed-data(chain, typed_data_json, label)` | EIP-712 v4 signature; `types` holds at most 64 struct types (`EIP712Domain` included) and at most 1024 fields across them, every struct type name, field name and field type at most 256 bytes, each field name at most once per struct type; otherwise the keystore answers `400` `Invalid EIP-712 typed data: …` before anything is hashed |
 | `evm-sign-message(chain, message, encoding, label)` | EIP-191 `personal_sign`; `encoding: "hex"` for a pre-hashed digest such as an ERC-4337 userOpHash |
 | `evm-sign-transaction(chain, unsigned_tx, label)` | signature over a serialized unsigned transaction, `0x05‖rlp` EIP-7702 preimages included; needs `evm_sign.raw_tx` in the wallet's policy |
 
@@ -6420,7 +6463,7 @@ a task refused at that door is `failed` with `run_refused:<reason>`.
 | `not-the-preparer` | `not_the_preparer` | `answered` in a run that is not the one the platform started for the task: another account, another payment key, another wallet, another identity, or more compute than the preparing run was allowed |
 | `approval-invalid` | `task_approval_invalid` | the owner's signature does not verify over this task, this hash and these words, is by a key that is not a full-access key of the owner's account, is too old or too far ahead, or the task was never approved |
 | `hash-mismatch` | `task_hash_mismatch` | the hash named is not the task's |
-| `answer-invalid` | `task_answer_invalid` | another operation than the one the task names; or what was supplied, or the note, is not what was asked, or does not open; or the task is a notice, which takes no answer |
+| `answer-invalid` | `task_answer_invalid` | another operation than the one the task names; or what was supplied, or the note, is over its 8 KiB bound, is not what was asked, or does not open; or the task is a notice, which takes no answer |
 | `closed` | `task_closed` | answered, rejected or cancelled already; or approved, and this run is not the one started for it |
 | `expired` | `task_expired` | past its life |
 | `void` | `task_void` | the policy changed, or another build than the one that made the task answers it |
@@ -6942,9 +6985,15 @@ goes to it — the excess of the creating call, the difference when an update
 shrinks the policy, and the deposit held on `delete_wallet_policy` (the version
 record charged with the first write is not refunded). The owner
 keeps every power over the policy itself (update, freeze, delete); it cannot
-change where the deposit goes. That includes the excess of the owner's own
-attachment on an update: attach exactly `estimate_wallet_policy_cost`, or the
-rest goes to the beneficiary. Without the argument, refunds go to the caller.
+change where the deposit goes. That includes the owner's own attachment. On
+the create, whatever is attached beyond `estimate_wallet_policy_cost` goes to
+the beneficiary. On an update the new price is paid out of the deposit the
+policy held together with the attachment, and the rest goes to the
+beneficiary: an update that attaches at least the price sends it the deposit
+the policy held and the excess of the attachment over the price. An owner who
+means to pay only for growth attaches the estimate minus the
+`storage_deposit` that `get_wallet_policy` reports. Without the argument,
+refunds go to the caller.
 The argument is covered by the owner's transaction signature, so a NEP-366
 relayer cannot change it.
 
@@ -7008,7 +7057,7 @@ the approvers' quorum. Any other policy write keeps the freeze.
 - `get_wallet_policies_by_owner(owner)` → `[{wallet_pubkey, owner, frozen, updated_at, storage_refund_to, version, locked}]`.
 - `has_wallet_policy(wallet_pubkey)` → `bool`.
 - `get_wallet_policy_version(wallet_pubkey)` → `u64`: the version of the stored policy, or the one its delete moved to; 0 when none was ever stored. The next write signs this plus one.
-- `estimate_wallet_policy_cost(wallet_pubkey, encrypted_data, storage_refund_to?)` → yoctoNEAR as a string; with `storage_refund_to` it includes the beneficiary's record, and on a key with no version record yet the record's bytes, as the store will charge them.
+- `estimate_wallet_policy_cost(wallet_pubkey, encrypted_data, storage_refund_to?)` → yoctoNEAR as a string: the policy's record, its element in the owner's index and the index's own record, with every account in them counted at 64 bytes (the estimate does not know the sender); the beneficiary's record as the store counts it — on a create when `storage_refund_to` names one, on an update when the policy already has one; on a key with no version record yet the record's bytes. The store charges the same.
 
 ### Secrets Management Functions
 
@@ -7030,7 +7079,8 @@ Store encrypted secrets under `(accessor, profile, caller)`. The accessor is:
   [Payment keys](#payment-keys)).
 - `{"Repo": {"repo", "branch"}}` — accepted by the contract and read with a
   fallback from a branch to `branch: null`; the CLI refuses it for new values,
-  since OutLayer runs published `.wasm` builds.
+  since OutLayer runs published `.wasm` builds. `repo` is at most 256 bytes,
+  `branch` at most 255.
 
 `profile` names the row: 1–64 bytes of letters, digits, `-` or `_`; a profile of
 64 lowercase hex characters names an agent and is refused unless the owner is
@@ -7043,7 +7093,8 @@ vault binding of the row in place; `unbind_secret_vault(accessor, profile)`
 removes one.
 
 A store on an existing row replaces the ciphertext and the condition; the
-deposit already held counts towards the new size, and the excess comes back.
+deposit already held counts towards the new size, and the excess comes back
+(for an agent's secret, see the rule under `store_agent_secret`).
 
 ```bash
 # 1. Estimate storage cost for the exact slot, ciphertext and condition.
@@ -7064,23 +7115,29 @@ near call outlayer.testnet store_secrets '{
   "encrypted_secrets_base64": "<base64>",
   "access": "AllowAll",
   "vault_id": null
-}' --accountId alice.testnet --deposit 0.01
+}' --accountId alice.testnet --deposit 0.1
 ```
 
 #### `estimate_storage_cost`
 
 `estimate_storage_cost(accessor, profile, owner, encrypted_secrets_base64, access, vault_id)`
-→ yoctoNEAR. Refuses a condition the store would refuse. The size counted:
+→ yoctoNEAR. Refuses a condition or a repository the store would refuse. Every
+record the row brings into being is counted as it is stored, with 40 bytes of
+record overhead each; `K` is the Borsh-encoded key (accessor, profile, owner)
+and `O` the owner's length:
 
-- 40 bytes of record overhead;
-- the key: accessor, profile and owner, Borsh-encoded with length prefixes;
-- the value: the ciphertext (+4), the condition's JSON (+10), and 32 bytes of
-  timestamps and deposit;
-- 64 bytes for the owner's index entry;
-- with a vault binding (passed, or already on the row): 40 + the key + 68;
-- a new payment key adds the owner's nonce floor entry, once per owner.
+- the row: 40 + 1 + K, and the value: the ciphertext (+4), the condition's
+  Borsh encoding, and 32 bytes of timestamps and deposit;
+- its element in the owner's index, two records: 108 + 2 × O + 2 × K;
+- the owner's index record, 73 + 3 × O. It exists
+  while the owner holds any row, and every row priced this way pays for it,
+  so it stays funded while any of them is left;
+- with a vault binding (passed, or already on the row): 40 + 1 + K + 68;
+- a payment key adds its refund ledger entry, and a new one the owner's nonce
+  floor entry, once per owner.
 
 All at 0.00001 NEAR per byte. A large `Whitelist` costs more than `AllowAll`.
+A delete refunds the deposit the row holds to the row's owner.
 
 #### `update_access` (payable)
 
@@ -7093,10 +7150,11 @@ secret to an agent and takes it back — the agent names `{account_id: owner,
 profile}` in `secrets_ref`.
 
 Payable, because a condition is stored bytes: a `Whitelist` of two thousand
-accounts occupies some fifty kilobytes. The row is re-priced against the new
-condition and the deposit already held counts towards it, so narrowing refunds
-the difference, an edit that does not change the size needs nothing, and only
-growth asks for more. Call `estimate_storage_cost` with the row's existing
+accounts occupies some fifty kilobytes. The row is priced at its size with
+the new condition, times the byte cost, and the deposit it already holds
+counts towards that: a row holding less than its size times the byte cost
+pays the difference on this write, and a row holding more is refunded the
+difference. Call `estimate_storage_cost` with the row's existing
 `encrypted_secrets_base64` and the new condition to learn the figure;
 attaching it is always sufficient, and the excess comes back in the same
 transaction.
@@ -7133,8 +7191,8 @@ near call outlayer.testnet delete_secrets '{
 
 `store_agent_secret(agent_pubkey, accessor, profile, encrypted_secrets_base64, access, vault_id, wallet_signature)`
 stores a secret OWNED by an agent wallet — the implicit account of the ed25519
-`agent_pubkey` — paid for by the caller, who receives every refund. The
-accessor is `Project` or `WasmHash` only. `wallet_signature` is the wallet
+`agent_pubkey` — paid for by the caller. The accessor is `Project` or
+`WasmHash` only. `wallet_signature` is the wallet
 key's signature, made by the keystore, over the SHA-256 of
 `store_secrets_for:v1:{agent_pubkey}:{len(accessor)}:{accessor}:{profile}:{encrypted_secrets_base64}:{caller}:{vault_id or empty}:{access as JSON}`,
 where `{accessor}` is the project id, or `wasm:{hash}`.
@@ -7142,7 +7200,21 @@ where `{accessor}` is the project id, or `wasm:{hash}`.
 `delete_agent_secret(agent_pubkey, accessor, profile, wallet_signature)` removes
 one on the signature of the same key over
 `delete_agent_secret:v1:{agent_pubkey}:{len(accessor)}:{accessor}:{profile}:{caller}`;
-the deposit goes to the caller. Neither accepts a payment key.
+`{caller}` sends it and pays its gas. Neither accepts a payment key.
+
+The deposit a row holds is its owner's, the agent's account, whoever sends the
+transaction; the caller gets back only what it attached in that transaction
+above what the transaction needed:
+
+| Call | To the caller | To the agent's account |
+|---|---|---|
+| first store | attached − price | — |
+| store over a row holding less than its new price | attached − (price − held) | — |
+| store over a row holding its new price or more | attached | held − price |
+| delete | — | held |
+
+The row then holds exactly its price. When the caller is the agent's account
+the two amounts are one transfer.
 
 #### Reads
 
@@ -7897,6 +7969,15 @@ request.
 | `POST /wallet/v1/evm/sign-transaction` | raw tx | The **client** serializes the unsigned tx (`unsigned_tx`, `0x`-hex); the keystore keccak256-hashes and signs it. For an EIP-1559 (type-2) tx the `yParity` needed to assemble the final tx is `v - 27`. |
 
 Every request names `chain`. All three return a 65-byte `0x` signature `r‖s‖v`, with `v ∈ {27, 28}` and low-s (EIP-2) normalization. The EIP-712 encoder is hand-rolled (no `alloy`/`ethers`) so it adds no dependency to the enclave's attestation surface; it is pinned against viem-generated reference vectors (`keystore-worker/src/eip712_vectors.json`).
+
+The keystore bounds `typed_data.types`:
+
+- at most 64 struct types, `EIP712Domain` included;
+- at most 1024 fields across all struct types together;
+- every struct type name, field name and field type at most 256 bytes;
+- a field name at most once within a struct type.
+
+A request past any of these is refused with `400 bad_request` (`Invalid EIP-712 typed data: …`, naming what was exceeded) before any of the message is hashed.
 
 ### Policy capability: `evm_sign`
 

@@ -360,6 +360,15 @@ export default function SecretsSection() {
             It is filed against a <strong>scope</strong> — a project id or a WASM hash — and read only by
             code running under it. Cost is ~0.1 NEAR, the excess refunded.
           </p>
+ <p className="text-foreground mt-2">
+            Once stored, the deposit belongs to the <strong>agent&apos;s wallet</strong>, not to whoever
+            paid it. A delete is prepared the same way (
+            <code className="bg-card-muted px-1 rounded">POST /wallet/v1/agent-secret/delete/prepare</code>{' '}
+            with your account as <code className="bg-card-muted px-1 rounded">payer</code>) and sent from
+            your NEAR wallet: you pay the gas, and the storage deposit returns to the agent&apos;s wallet.
+            A smaller secret stored over a larger one returns the difference to the agent&apos;s wallet
+            too; you get back only what you attached above what the write needed.
+          </p>
 
  <h3 className="text-lg font-semibold mt-4 mb-2">Asking for it at call time</h3>
  <p className="text-foreground">
@@ -402,8 +411,15 @@ export default function SecretsSection() {
         <section id="storage-costs">
  <AnchorHeading id="storage-costs">Storage Costs</AnchorHeading>
  <p className="text-foreground">
-            Secrets storage costs are proportional to data size plus indexing overhead (~64 bytes). Storage fees
-            are refunded when you delete secrets.
+            A secret holds a storage deposit of 0.00001 NEAR per byte it occupies on chain: the ciphertext, the
+            access condition, and the row&apos;s key (scope, profile, owner) stored once in the row and twice
+            in the owner&apos;s index, with 40 bytes of overhead per record, plus the owner&apos;s index
+            record and, for a vault-bound secret, its binding. For a short credential that is a few hundred
+            bytes besides the ciphertext; a large <code className="bg-card-muted px-1 rounded">Whitelist</code>{' '}
+            costs more. <code className="bg-card-muted px-1 rounded">estimate_storage_cost</code> gives the exact
+            figure, and the Secrets page attaches it. A delete returns the deposit the row holds to the
+            row&apos;s owner; storing or editing a row prices it again, a row holding more than its new price
+            returns the difference, and one holding less is paid up to it.
           </p>
         </section>
 

@@ -253,7 +253,10 @@ export default function AgentCustodyPage() {
  The wallet signs EVM payloads directly. <code className="bg-card-muted px-1 rounded">GET /wallet/v1/address</code> returns the NEAR address
  and a single shared secp256k1 <code className="bg-card-muted px-1 rounded">0x</code> address (the same across all EVM chains), and the wallet signs
  EIP-712 typed data, EIP-191 messages, and raw EVM transactions via <code className="bg-card-muted px-1 rounded">/wallet/v1/evm/*</code> &mdash; you build
- and broadcast the transaction; the TEE only keccak-hashes and signs. Solana works the same way via <code className="bg-card-muted px-1 rounded">/wallet/v1/solana/*</code>:
+ and broadcast the transaction; the TEE only keccak-hashes and signs. Typed data may define at most 64 struct types
+          (<code className="bg-card-muted px-1 rounded">EIP712Domain</code> included) and at most 1024 fields across them; every struct
+          type name, field name and field type is at most 256 bytes, and a struct names each field at most once. Past any of these the
+          request is refused with <code className="bg-card-muted px-1 rounded">400 bad_request</code> before anything is hashed. Solana works the same way via <code className="bg-card-muted px-1 rounded">/wallet/v1/solana/*</code>:
           the wallet has its own base58 ed25519 address and signs off-chain messages and serialized transaction messages (base58 signature); you assemble and
           broadcast. Cross-chain deposits and withdrawals via NEAR Intents do not need any of this.
         </p>

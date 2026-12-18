@@ -292,6 +292,20 @@ export function saveName(name: string): string {
 const text = (v: unknown): v is string => typeof v === 'string';
 
 /**
+ * Most combining marks drawn over one character, the host's `MAX_COMBINING_RUN`.
+ * The host counts the marks of five Unicode blocks; here every nonspacing and
+ * enclosing mark of every script counts, so a stack of Thai, Arabic or Hebrew
+ * marks cannot be drawn over the card's other rows while the owner reads them.
+ * Spacing marks (Mc) take their own width on the line and stack over nothing:
+ * they are not counted, so ordinary Burmese words such as `ကြွှေး` are drawn.
+ */
+const MOST_COMBINING_RUN = 4;
+const OVERDRAWN = new RegExp(`[\\p{Mn}\\p{Me}]{${MOST_COMBINING_RUN + 1},}`, 'u');
+
+/** Text the card draws: a string with no run of marks taller than the host allows. */
+const drawn = (v: unknown): v is string => text(v) && !OVERDRAWN.test(v);
+
+/**
  * Is `value` an envelope, member for member? A document that is not one is
  * not drawn: the card draws what it knows, and guesses at nothing.
  */
@@ -319,12 +333,12 @@ export function isEnvelope(value: unknown): value is Envelope {
       if (typeof f !== 'object' || f === null) return false;
       const field = f as Record<string, unknown>;
       return (
-        text(field.label) &&
+        drawn(field.label) &&
         text(field.kind) &&
         FIELD_KINDS.includes(field.kind) &&
         (field.written_by === 'project' || field.written_by === 'agent') &&
         Array.isArray(field.values) &&
-        field.values.every(text)
+        field.values.every(drawn)
       );
     });
   const files = e.files;
@@ -334,7 +348,7 @@ export function isEnvelope(value: unknown): value is Envelope {
       if (typeof f !== 'object' || f === null) return false;
       const file = f as Record<string, unknown>;
       return (
-        text(file.name) &&
+        drawn(file.name) &&
         text(file.content_type) &&
         text(file.sha256) &&
         /^[0-9a-f]{64}$/.test(file.sha256) &&
@@ -346,7 +360,7 @@ export function isEnvelope(value: unknown): value is Envelope {
   return (
     wellFormedFields &&
     wellFormedFiles &&
-    text(display.title) &&
+    drawn(display.title) &&
     (asking || notice) &&
     [e.id, e.owner, e.preparer, e.profile, e.project, e.project_uuid, e.thread].every(text) &&
     [e.policy_hash, e.state_hash].every(text) &&

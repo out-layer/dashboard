@@ -98,7 +98,7 @@ export const hyperliquidPolicy: PolicySchema = {
           label: 'Position up to',
           kind: 'number',
           unit: 'USD notional per coin',
-          help: 'The size a coin’s position may reach after an order.',
+          help: 'Judged when an order is placed: the coin’s position, its resting orders on the same side and the new order, without credit for a position on the other side. Orders sent at the same moment are judged against the same state; the daily volume bounds those.',
           absentMeans: 'Empty: no cap on position size (the three above still apply).',
           min: 1,
         },

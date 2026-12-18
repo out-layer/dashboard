@@ -19,6 +19,10 @@ import { actionCreators } from '@near-js/transactions';
  * flow — it is the same `Bearer wk_` request the rest of the wallet pages make,
  * the same ECIES the ordinary secrets form uses, and the same "sign what the
  * coordinator prepared" shape as the policy editor.
+ *
+ * A delete is the same shape: prepared for the connected account as payer and
+ * sent by it, which pays the gas. The storage deposit the secret holds returns
+ * to the agent's wallet, whoever sends the delete — the contract's rule.
  */
 
 const DEPOSIT_YOCTO = '100000000000000000000000'; // 0.1 NEAR, excess refunded
@@ -337,7 +341,9 @@ export function AgentSecretForm({
     setSuccess(null);
 
     if (!isConnected || !accountId) {
-      setError('Connect your NEAR wallet — it sends the call, and the storage deposit comes back to it.');
+      setError(
+        "Connect your NEAR wallet — it sends the call and pays its gas. The storage deposit returns to the agent's wallet.",
+      );
       return;
     }
     if (!hasKey || !scope) {
@@ -353,11 +359,6 @@ export function AgentSecretForm({
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
         body: JSON.stringify({ ...scopeFields(scope), payer: accountId }),
       });
-      if (resp.status === 404) {
-        throw new Error(
-          'This coordinator has no delete route yet — it arrives with the same deployment as the WASM-hash scope. Storing a secret already works.',
-        );
-      }
       if (!resp.ok) {
         const body = await resp.text();
         throw new Error(`The coordinator would not prepare the delete (HTTP ${resp.status}): ${body}`);
@@ -394,7 +395,7 @@ export function AgentSecretForm({
         step.call.method_name,
         step.call.args,
         BigInt(step.call.gas),
-        // A delete is not payable; its deposit travels back to the sender.
+        // A delete is not payable; the storage deposit goes to the agent's wallet.
         step.kind === 'store' ? BigInt(step.call.deposit || DEPOSIT_YOCTO) : BigInt(0),
       );
       const sent = await signAndSendTransaction({ receiverId: contractId, actions: [action] });
@@ -402,7 +403,7 @@ export function AgentSecretForm({
       setSuccess(
         step.kind === 'store'
           ? `Stored for agent ${step.agentAccount.substring(0, 12)}… on ${step.where} — paid by ${accountId}. Transaction: ${hash}`
-          : `Deleted the secret for agent ${step.agentAccount.substring(0, 12)}… — the storage deposit went back to ${accountId}. Transaction: ${hash}`,
+          : `Deleted the secret for agent ${step.agentAccount.substring(0, 12)}… — the storage deposit went to the agent's wallet; ${accountId} paid the gas. Transaction: ${hash}`,
       );
       setPrepared(null);
       // The chain trails a transaction that has only just landed.
@@ -437,22 +438,28 @@ export function AgentSecretForm({
                 Stored in the contract under the agent&rsquo;s account{' '}
                 <span className="break-all font-mono text-xs text-foreground">{prepared.agentAccount}</span>, for{' '}
                 {prepared.where}, encrypted in this browser to that agent&rsquo;s key. A secret already stored there is
-                replaced.
+                replaced; what its deposit holds above the new secret&rsquo;s storage goes to the agent&rsquo;s wallet.
               </p>
               <p>Who can read it: only that agent, for that code — not you.</p>
               <p>
                 You pay: up to {formatNear(BigInt(prepared.call.deposit || DEPOSIT_YOCTO))} NEAR storage deposit from{' '}
-                {accountId}; what storage does not take comes back. To undo, delete it with the same key and project here;
-                the deposit returns to {accountId}.
+                {accountId}; what storage does not take comes back. The deposit then belongs to the agent&rsquo;s wallet.
+                To undo, delete it with the same key and project here: you pay the gas, and the deposit returns to the
+                agent&rsquo;s wallet, not to {accountId}.
               </p>
             </>
           ) : (
-            <p>
-              The secret left for agent{' '}
-              <span className="break-all font-mono text-xs text-foreground">{prepared.agentAccount}</span> on{' '}
-              {prepared.where} is removed from the contract, and the storage deposit comes back to {accountId}. This cannot
-              be undone: the plaintext exists nowhere else.
-            </p>
+            <>
+              <p>
+                The secret left for agent{' '}
+                <span className="break-all font-mono text-xs text-foreground">{prepared.agentAccount}</span> on{' '}
+                {prepared.where} is removed from the contract. This cannot be undone: the plaintext exists nowhere else.
+              </p>
+              <p>
+                You send the transaction from {accountId} and pay its gas. The secret&rsquo;s storage deposit returns to
+                the agent&rsquo;s wallet, whoever paid it when the secret was stored; nothing comes back to {accountId}.
+              </p>
+            </>
           )}
         </ConfirmDialog>
       )}
@@ -467,7 +474,9 @@ export function AgentSecretForm({
                   An agent is a wallet whose key lives inside the TEE and which owns nothing on
                   NEAR. A secret left here belongs to the AGENT, not to you: only that agent can
                   ever have it decrypted, and only for the connector you name. You pay the storage
-                  deposit and send the transaction, because the agent has no NEAR to pay with.
+                  deposit and send the transaction, because the agent has no NEAR to pay with. Once
+                  stored, the deposit is the agent&rsquo;s: a delete returns it to the agent&rsquo;s
+                  wallet, and you pay only the delete&rsquo;s gas.
  </>
               }
             />
@@ -668,7 +677,8 @@ export function AgentSecretForm({
  </button>
  </div>
  <p className="text-xs text-muted-foreground">
-          Storing costs 0.1 NEAR of storage from your account, refunded when the secret is deleted.
+          Storing costs 0.1 NEAR of storage from your account. A delete is sent from your account, which pays the
+          gas; the storage deposit returns to the agent&rsquo;s wallet.
  </p>
  </div>
  </div>

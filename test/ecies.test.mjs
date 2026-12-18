@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { encrypt, PrivateKey } from 'eciesjs';
-import { generateReplyKeypair, openReply, hexToBytes, bytesToHex } from '../lib/ecies.ts';
+import { generateReplyKeypair, openReply, openStatusAnswer, hexToBytes, bytesToHex } from '../lib/ecies.ts';
 
 const SECRET = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const GOLDEN_PUBKEY = '0284bf7562262bbd6940085748f3be6afa52ae317155181ece31b66351ccffa4b0';
@@ -44,4 +44,51 @@ test('a reply keypair from this page is what the connector expects, and round-tr
   assert.equal(new TextDecoder().decode(openReply(secretKey, sealed)), '{"present":false}');
   // Two answers to one key never share bytes: fresh ephemeral key and nonce.
   assert.notDeepEqual(sealed, encrypt(publicKeyHex, new TextEncoder().encode('{"present":false}')));
+});
+
+// `status` on chain, as the Mercury connector answers it (`op_status`,
+// `policy_status_view`, `budget_status_view`): the policy and the budget block
+// each sealed to the page's reply key, base64, and only markers in the open.
+const sealTo = (publicKeyHex, value) => Buffer.from(encrypt(publicKeyHex, new TextEncoder().encode(JSON.stringify(value)))).toString('base64');
+const BUDGET = {
+  account_id: 'acct-1',
+  monthly_limit_usd: 500,
+  spent_or_pending_usd: 120.5,
+  remaining_usd: 379.5,
+  counted_transactions: 3,
+  counted_pending_approvals: 1,
+  in_flight_usd: 0,
+};
+
+test('a status answer opens its sealed budget with the key that opens its policy', () => {
+  const { publicKeyHex, secretKey } = generateReplyKeypair();
+  const output = {
+    policy_mode: 'active',
+    policy: { present: true, sealed: true },
+    policy_sealed: sealTo(publicKeyHex, { present: true, max_spend_usd_month: 500 }),
+    token_present: true,
+    token_valid: true,
+    account_count: 2,
+    budget: { sealed: true },
+    budget_sealed: sealTo(publicKeyHex, BUDGET),
+  };
+  const opened = openStatusAnswer(output, secretKey);
+  assert.deepEqual(opened.policy, { present: true, max_spend_usd_month: 500 });
+  assert.deepEqual(opened.output.budget, BUDGET, 'the status view reads the opened budget from `budget`');
+  assert.equal('budget_sealed' in opened.output, false);
+  assert.equal(opened.output.account_count, 2, 'the rest of the output is kept');
+  assert.equal(output.budget_sealed !== undefined, true, 'the caller\'s object is not changed');
+});
+
+test('a status answer without a budget passes through; a budget sealed to another key does not open', () => {
+  const { publicKeyHex, secretKey } = generateReplyKeypair();
+  const policySealed = sealTo(publicKeyHex, { present: false });
+  const plain = openStatusAnswer({ policy_sealed: policySealed, token_present: false }, secretKey);
+  assert.deepEqual(plain.output, { policy_sealed: policySealed, token_present: false });
+  const other = generateReplyKeypair();
+  assert.throws(
+    () => openStatusAnswer({ policy_sealed: policySealed, budget: { sealed: true }, budget_sealed: sealTo(other.publicKeyHex, BUDGET) }, secretKey),
+    /did not open/,
+  );
+  assert.throws(() => openStatusAnswer({ budget_sealed: sealTo(publicKeyHex, BUDGET) }, secretKey), /without a sealed policy/);
 });

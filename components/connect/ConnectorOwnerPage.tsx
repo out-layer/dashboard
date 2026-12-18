@@ -12,7 +12,7 @@ import { ConfirmNeedsInbox } from '@/components/inbox/ConfirmNeedsInbox';
 import { AgentChip } from '@/components/ui/agent-chip';
 import { useNearWallet } from '@/contexts/NearWalletContext';
 import { getCoordinatorApiUrl } from '@/lib/api';
-import { bytesToHex, eciesEncrypt, generateReplyKeypair, hexToBytes, openReply } from '@/lib/ecies';
+import { bytesToHex, eciesEncrypt, generateReplyKeypair, hexToBytes, openStatusAnswer } from '@/lib/ecies';
 import { waitForTransactionOutcome } from '@/lib/near-rpc';
 import { emptyValue, fields, fromJson, rulesOf, strings, toJson, validate } from '@/lib/policies/policy';
 import type { PolicySchema, PolicyValue } from '@/lib/policies/types';
@@ -637,20 +637,19 @@ export function ConnectorOwnerPage({ spec }: { spec: ConnectorSpec }) {
       if (typeof envelope === 'string') envelope = JSON.parse(envelope);
       const env = envelope as { success?: boolean; error?: string; output?: Record<string, unknown> };
       if (!env.success) throw new Error(env.error || 'The connector refused the run.');
-      const sealed = env.output?.policy_sealed;
-      if (typeof sealed !== 'string') throw new Error('The connector answered without a sealed policy.');
-      const opened = JSON.parse(new TextDecoder().decode(openReply(secretKey, Buffer.from(sealed, 'base64')))) as Record<string, unknown>;
+      // The policy and the budget come back sealed to the same key.
+      const { policy: opened, output } = openStatusAnswer(env.output ?? {}, secretKey);
       if (opened.readable === false) {
         throw new Error(`The stored policy cannot be read by the connector: ${String(opened.error)}. Save a new one below.`);
       }
-      setStatusView(spec.statusView?.(env.output ?? {}) ?? null);
+      setStatusView(spec.statusView?.(output) ?? null);
       const fieldsOnly = Object.fromEntries(Object.entries(opened).filter(([k]) => !STATUS_META_KEYS.has(k)));
       const { value, unknownKeys } = fromJson(spec.policy, fieldsOnly);
       setPolicy(opened.present === false ? emptyValue() : value);
       setPolicyRead({
         origin: 'read',
         present: opened.present !== false,
-        used: spec.usage ? Number(env.output?.[spec.usage.key] ?? 0) : 0,
+        used: spec.usage ? Number(output[spec.usage.key] ?? 0) : 0,
         unknownKeys,
       });
       setSaved(null);

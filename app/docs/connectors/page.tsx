@@ -458,8 +458,10 @@ export default function ConnectorsDocsPage() {
           </p>
           <p className="text-foreground mt-3">
             Every outbound attempt is reported to the coordinator with whether the allowlist permitted
-            it. The coordinator stores that trail and <em>decides nothing</em> — enforcement happens
-            inside the worker, where the keys are.
+            it: one record per host and decision, with the number of requests it stands for, up to
+            1000 records a run; requests to hosts past those are counted, not named. A host longer than
+            253 bytes is refused whatever the allowlist says. The coordinator stores that trail
+            and <em>decides nothing</em> — enforcement happens inside the worker, where the keys are.
           </p>
         </section>
 

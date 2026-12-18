@@ -139,12 +139,16 @@ Example: X-Payment-Key: alice.near:1:K7xR2mN9pQs5vW3yZ8bF...`}
 SECRET_KEY=$(openssl rand -base64 32)
 echo "Your secret key: $SECRET_KEY"
 
-# Step 2: Create key on contract (initial_balance = 0)
+# Step 2: Create key on contract (initial_balance = 0). The storage deposit is
+# what estimate_storage_cost answers for the same arguments (owner: alice.near);
+# 0.1 NEAR covers it, and the excess comes back in the same transaction.
 near call outlayer.near store_secrets '{
   "accessor": {"System": "PaymentKey"},
   "profile": "1",
-  "encrypted_data": "<encrypted JSON with key>"
-}' --accountId alice.near --depositYocto 1
+  "encrypted_secrets_base64": "<encrypted JSON with key>",
+  "access": "AllowAll",
+  "vault_id": null
+}' --accountId alice.near --deposit 0.1
 
 # Step 3: Top up with stablecoins
 near call usdt.tether-token.near ft_transfer_call '{

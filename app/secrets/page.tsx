@@ -489,17 +489,16 @@ function SecretsPageContent() {
   //
   // A condition is stored bytes, so the contract re-prices the row on every
   // edit. The whole estimate is attached: the deposit already held is credited
-  // towards it and the excess returns in the same transaction, so widening a
-  // whitelist asks only for the growth and narrowing one refunds the
-  // difference. The list carries metadata only, so the row is re-read for the
-  // ciphertext the price depends on.
+  // towards it and the excess returns in the same transaction: a row that holds
+  // its size's price pays only for growth and is refunded a shrink, and a row
+  // that holds less pays the difference. The list carries metadata only, so the
+  // row is re-read for the ciphertext the price depends on.
   const sendAccess = async (
     secret: UserSecret,
     newAccess: unknown,
     wording: { title: string; action: string; destructive?: boolean; what: ReactNode },
   ) => {
-    let deposit = BigInt('0');
-    let priced = false;
+    let deposit: bigint;
     try {
       const row = await viewMethod({
         contractId,
@@ -522,13 +521,13 @@ function SecretsPageContent() {
           vault_id: null,
         },
       });
-      deposit = BigInt(String(estimate ?? '0'));
-      priced = true;
+      deposit = BigInt(String(estimate));
     } catch (err) {
-      // An unpriced edit is refused by the contract when it grows the row, and
-      // the message says so. Failing here instead would also stop the edits
-      // that need nothing — every narrowing, and every swap of equal size.
+      // A row that holds less than its size's price pays the difference on any
+      // edit, so a guessed zero would be refused after the wallet opened.
+      // Nothing is asked for without the contract's price.
       console.error('Could not price the access change:', err);
+      throw new Error('Could not read the storage price of this condition from the contract; nothing was sent. Try again.');
     }
     const action = actionCreators.functionCall(
       'update_access',
@@ -546,9 +545,7 @@ function SecretsPageContent() {
           {wording.what}
           <p>The encrypted value is not touched.</p>
           <p>
-            {priced
-              ? `Attached: ${formatNear(deposit)} NEAR. The deposit already held counts towards it; the contract keeps what the new condition takes to store and sends the rest back in the same transaction.`
-              : 'The storage could not be priced, so nothing is attached. If the new condition takes more storage than the deposit already held, the contract refuses it and nothing changes.'}
+            {`Attached: ${formatNear(deposit)} NEAR. The deposit already held counts towards it; the contract keeps what the new condition takes to store and sends the rest back in the same transaction.`}
           </p>
         </>
       ),

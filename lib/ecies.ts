@@ -85,3 +85,40 @@ export function openReply(secretKey: Uint8Array, blob: Uint8Array): Uint8Array {
     throw new Error('The sealed answer did not open with the key this page holds.');
   }
 }
+
+/**
+ * A connector's `status`, run on chain with a `reply_pubkey`, as the owner's
+ * page opens it with the secret half of that key.
+ *
+ * On chain the result is public for ever, so the connector seals what names
+ * the owner's payees, budgets and accounts to the page's key: the policy in
+ * `policy_sealed`, and — where the connector has one — the budget block in
+ * `budget_sealed`, with only `budget: {"sealed": true}` in the open part. Both
+ * are `openReply` blobs over the JSON text of an object, base64 in the output.
+ *
+ * Returns the opened policy, and the output with `budget` replaced by the
+ * opened budget and `budget_sealed` dropped, so a status view reads the budget
+ * from `budget` whichever way the run travelled.
+ */
+export function openStatusAnswer(
+  output: Record<string, unknown>,
+  secretKey: Uint8Array,
+): { policy: Record<string, unknown>; output: Record<string, unknown> } {
+  const sealedPolicy = output.policy_sealed;
+  if (typeof sealedPolicy !== 'string') throw new Error('The connector answered without a sealed policy.');
+  const policy = openSealedObject(secretKey, sealedPolicy, 'policy');
+  const sealedBudget = output.budget_sealed;
+  if (sealedBudget === undefined) return { policy, output };
+  if (typeof sealedBudget !== 'string') throw new Error('The connector answered with a sealed budget that is not base64 text.');
+  const opened: Record<string, unknown> = { ...output, budget: openSealedObject(secretKey, sealedBudget, 'budget') };
+  delete opened.budget_sealed;
+  return { policy, output: opened };
+}
+
+function openSealedObject(secretKey: Uint8Array, sealedBase64: string, what: string): Record<string, unknown> {
+  const opened: unknown = JSON.parse(new TextDecoder().decode(openReply(secretKey, Buffer.from(sealedBase64, 'base64'))));
+  if (!opened || typeof opened !== 'object' || Array.isArray(opened)) {
+    throw new Error(`The sealed ${what} opened to something that is not an object.`);
+  }
+  return opened as Record<string, unknown>;
+}

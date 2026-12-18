@@ -134,6 +134,21 @@ test('a notice names no operation and no reply key, and a task that takes an ans
   assert.ok(!isEnvelope({ ...notice, kind: 'input' }), 'an input with neither');
 });
 
+test('a run of more than four nonspacing marks of any script is not drawn', () => {
+  const thai = 'ok' + '็'.repeat(5);
+  const arabic = 'ok' + 'ً'.repeat(5);
+  const field = (values, label = 'To') => [{ kind: 'text', label, values, written_by: 'agent' }];
+  assert.ok(isEnvelope(envelope({ display: { title: 'ok' + '็'.repeat(4), fields: field(['café']) } })), 'four marks and a plain accent are drawn');
+  for (const word of ['လျှော့ချ', 'ကြွှေး', 'မြွှောင့်', 'ငြှော့']) {
+    assert.ok(isEnvelope(envelope({ display: { title: word, fields: field([word], word) } })), `the Burmese word ${word}: its spacing marks are not counted`);
+  }
+  assert.ok(!isEnvelope(envelope({ display: { title: thai, fields: field(['x']) } })), 'Thai marks in the title');
+  assert.ok(!isEnvelope(envelope({ display: { title: 'Send', fields: field([arabic]) } })), 'Arabic marks in a value');
+  assert.ok(!isEnvelope(envelope({ display: { title: 'Send', fields: field(['x'], 'ְ'.repeat(9)) } })), 'Hebrew marks in a label');
+  const file = { name: 'a' + '́'.repeat(5), content_type: 'text/plain', sha256: 'c'.repeat(64), size: 1 };
+  assert.ok(!isEnvelope(envelope({ files: [file] })), 'marks in a file name');
+});
+
 test('a copy opens for its device, its purpose and its task, and for nothing else', async () => {
   const device = await goldenDevice();
   const copy = fromHex(GOLDEN.device_copy);

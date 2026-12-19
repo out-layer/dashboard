@@ -835,8 +835,8 @@ weather = call_outlayer("alice.near/weather-api", {"city": "Tokyo"})`}
 
  <div className="bg-card-muted rounded-lg p-4 mb-6 font-mono text-sm">
           compute_cost = base_fee_usd<br/>
-          &nbsp;&nbsp;+ (instructions / 1M) × per_million_instructions_usd<br/>
-          &nbsp;&nbsp;+ execution_time_ms × per_ms_usd
+          &nbsp;&nbsp;+ ⌊instructions / 1M⌋ × per_million_instructions_fee_usd<br/>
+          &nbsp;&nbsp;+ ⌊time_ms / 1000⌋ × per_sec_fee_usd
         </div>
 
  <p className="text-foreground mb-4">
@@ -847,8 +847,8 @@ weather = call_outlayer("alice.near/weather-api", {"city": "Tokyo"})`}
  <ul className="list-disc list-inside text-foreground space-y-2 mb-6">
  <li><strong>compute_cost</strong> - charged based on actual resources used</li>
  <li><strong>X-Attached-Deposit</strong> - charged immediately, goes to project author</li>
- <li><strong>Minimum</strong>: X-Compute-Limit must be at least $0.001 (1000)</li>
- <li><strong>Failures</strong>: you still pay for resources used before the failure</li>
+ <li><strong>Instructions</strong>: capped to what X-Compute-Limit pays for after the base fee and every second of <code>max_execution_seconds</code>; a limit that leaves fewer than 10 million instructions is refused with the smallest one that would run</li>
+ <li><strong>Failures</strong>: you still pay for resources used before the failure; a call refused before your code ran costs nothing</li>
         </ul>
       </section>
 

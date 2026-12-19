@@ -76,7 +76,7 @@ export default function NearIntegrationPage() {
  <p className="text-sm text-muted-foreground mb-2">Maximum resources to allocate. Always pass it, even as <code className="bg-card-muted px-1 rounded">{'{}'}</code>: a request without it runs nothing. A field left out takes its default:</p>
  <ul className="list-disc list-inside text-sm text-foreground ml-4 space-y-1">
  <li><code className="bg-card-muted px-2 py-1 rounded">max_instructions</code>: u64 (default: 1 billion, max: 500 billion)</li>
- <li><code className="bg-card-muted px-2 py-1 rounded">max_memory_mb</code>: u32 (default: 128 MB, max 4096)</li>
+ <li><code className="bg-card-muted px-2 py-1 rounded">max_memory_mb</code>: u32 (default: 128 MB, max 4096; the worker gives every run 1024 MB whatever it asks)</li>
  <li><code className="bg-card-muted px-2 py-1 rounded">max_execution_seconds</code>: u64 (default: 60s, max: 180s)</li>
                 </ul>
               </div>

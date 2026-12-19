@@ -390,7 +390,7 @@ export default function AgentCustodyPage() {
               <tr>
  <td className="px-4 py-2 font-mono text-xs">operation_limit_reached</td>
  <td className="px-4 py-2">429 + <code className="bg-card-muted px-1 rounded">Retry-After</code></td>
- <td className="px-4 py-2">The wallet&apos;s custody ceiling: the free tier allows <strong>1000 custody operations per wallet per rolling 24 h</strong>: dry-runs, swap quotes and NEP-413/EVM/Solana signing included; reads are not counted. The body carries <code className="bg-card-muted px-1 rounded">limit</code>, <code className="bg-card-muted px-1 rounded">window</code>, <code className="bg-card-muted px-1 rounded">operation</code> and <code className="bg-card-muted px-1 rounded">retry_after_seconds</code>. Wait it out, or lift it with a subscription on the wallet&apos;s own key.</td>
+ <td className="px-4 py-2">The wallet&apos;s custody ceiling: the free tier allows <strong>1000 custody operations per wallet per rolling 24 h</strong>: dry-runs, swap quotes and NEP-413/EVM/Solana signing included; reads are not counted. The body carries <code className="bg-card-muted px-1 rounded">limit</code>, <code className="bg-card-muted px-1 rounded">window</code>, <code className="bg-card-muted px-1 rounded">operation</code> and <code className="bg-card-muted px-1 rounded">retry_after_seconds</code>. Wait it out, or lift it with a subscription on the wallet&apos;s own key: a deposit to the wallet&apos;s own payment key (<code className="bg-card-muted px-1 rounded">create-payment-key</code>, <code className="bg-card-muted px-1 rounded">payment-key/top-up</code>) is counted but never refused by the ceiling.</td>
               </tr>
             </tbody>
           </table>

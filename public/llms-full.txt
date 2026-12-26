@@ -52,6 +52,7 @@ For a link index instead, fetch https://app.outlayer.ai/llms.txt.
 
 **Verifiable compute and custody for AI agents, on NEAR**
 
+- **Non-custodial schemes, and more than one.** The owner chooses how far OutLayer is kept from the money. With [on-chain custody](#on-chain-custody-two-signatures-required-by-the-chain) the balance lies in a wallet contract that executes only under two signatures, the agent's own key and a key in the enclave: the chain checks both, so OutLayer moves nothing alone. With [account binding](#the-agent-can-act-as-the-users-own-account) the funds stay on the user's own account, under the user's own keys. With the owner as an approver in the policy, nothing moves without the owner's signature. The wallet an agent gets by default is TEE custody, the next point. Each scheme, what enforces it and its limits: [docs/NON_CUSTODIAL.md](https://github.com/out-layer/outlayer/blob/main/docs/NON_CUSTODIAL.md#non-custodial-schemes).
 - **A wallet for an agent, with the key and the policy in one enclave.** The agent gets addresses on NEAR, EVM chains and Solana, and an API key. The private key exists only inside an Intel TDX enclave, derived from a master secret that NEAR MPC issues only to attested, DAO-approved builds, and that same enclave checks the owner's policy before every signature. There is no path to a signature that goes around the policy.
 - **A programmable enclave.** Any WASI program (code compiled to WebAssembly: one `.wasm` file that runs in a sandbox and touches only what the host hands it) runs next to the key, called from a NEAR contract or over HTTPS, and gets secrets, keys and storage as host functions, and the agent's wallet when the agent calls it with one. Code extends what an agent can do. It cannot extend what the agent is allowed to do.
 - **You can always leave, with the keys.** A wallet's owner takes its keys out of OutLayer with a transaction on NEAR and a wait they chose, and keeps signing for the same addresses with keys derived on their own machine. No request to OutLayer, no consent, and it works if OutLayer stops. With a vault the secrets leave too. See [You can leave](#you-can-leave).
@@ -9325,6 +9326,23 @@ naming, ownership, recovery — composing above it.
 
 Who holds the keys, and who can move the money.
 
+## Non-custodial schemes
+
+OutLayer has several non-custodial schemes, and an owner chooses one per
+wallet. In each of them OutLayer cannot move the funds alone; they differ in
+what that rests on and in what enforces it.
+
+| Scheme | Why OutLayer cannot move the funds alone | Enforced by |
+|---|---|---|
+| **On-chain custody** ([ON_CHAIN_CUSTODY.md](https://github.com/out-layer/outlayer/blob/main/docs/ON_CHAIN_CUSTODY.md)) | The main balance lies in a wallet contract that executes a request only under two signatures: the agent's own key, made from the owner's signature and kept on the agent's machine, and a key in the enclave. The enclave's key is one of two | the chain. It holds against a compromised enclave, a hostile build and the governance keys of [section 11](#governance-at-this-stage) |
+| **Bound personal account** ([section 6](#6-the-four-configurations)) | The funds stay on the user's own NEAR account, under the user's own keys. The agent holds a scoped extension, and one transaction of the user ends it | the chain, for the user's keys and for ending the extension; the enclave, for what the extension may do until then |
+| **The owner as approver** ([section 5](#5-making-the-owners-signature-mandatory)) | Every fund-moving operation waits for the owner's NEP-413 signature, made with a key OutLayer does not hold | the enclave, exactly; the governance keys of [section 11](#governance-at-this-stage) sit above it |
+
+The wallet an agent gets when it registers is TEE custody: its key exists
+only inside the enclave, which signs within the owner's policy, and a wallet
+with no policy is unrestricted. A wallet with a registered owner also has an
+exit: the owner leaves with the keys ([section 8](#8-leaving-outlayer)).
+
 ## The test
 
 Two questions decide whether a party is a custodian of someone else's funds:
@@ -9856,6 +9874,13 @@ one by the agent's own key and one by a key held in OutLayer's Intel TDX
 enclave. The enclave signs only an operation the wallet contract's own
 policy (`wallet_contract`) allows, and the chain checks both signatures. The
 agent's working account is judged by the agent's policy (`agent`).
+
+On-chain custody is a non-custodial scheme: OutLayer holds one key of the two
+the chain requires and moves nothing out of the wallet contract alone,
+whatever happens to its enclave, its builds or its contracts
+([section 11](#11-what-a-compromise-reaches)). It is one of several;
+[NON_CUSTODIAL.md](https://github.com/out-layer/outlayer/blob/main/docs/NON_CUSTODIAL.md#non-custodial-schemes) sets them side by
+side.
 
 The two-key standard is kept on the `onchain-custody` branch of
 [`out-layer/intents`](https://github.com/out-layer/intents/tree/onchain-custody);
